@@ -158,6 +158,7 @@ SYSTEM_SOURCE = """// Written by the launcher before each recompile.
 #include <windows.h>
 
 #include <cwchar>
+#include <utility>
 
 #include <tlhelp32.h>
 #ifdef _MSC_VER
@@ -184,6 +185,27 @@ double LauncherScreenRate(void* window) {
   (void)window;
 #endif
   return 0.0;
+}
+
+// Gives the window, and with it the taskbar, the game's own picture. `picture` is a PNG file in memory.
+void LauncherWindowPicture(void* window, const unsigned char* picture, unsigned size) {
+#ifdef _WIN32
+  if (!window) {
+    return;
+  }
+  const HWND place = static_cast<HWND>(window);
+  const UINT dpi = GetDpiForWindow(place);
+  for (const auto& [which, metric] : {std::pair{ICON_BIG, SM_CXICON}, std::pair{ICON_SMALL, SM_CXSMICON}}) {
+    const int side = GetSystemMetricsForDpi(metric, dpi ? dpi : 96);
+    // The icon belongs to the window from here on and lives as long as the program.
+    const HICON icon = CreateIconFromResourceEx(const_cast<unsigned char*>(picture), size, TRUE, 0x00030000, side, side, LR_DEFAULTCOLOR);
+    if (icon) {
+      PostMessageW(place, WM_SETICON, static_cast<WPARAM>(which), reinterpret_cast<LPARAM>(icon));
+    }
+  }
+#else
+  (void)window, (void)picture, (void)size;
+#endif
 }
 
 // Lets the game run before background programs, and the shader compilers after the game.
@@ -239,6 +261,7 @@ REX_EXTERN(__imp__sub_@PRESENT@);
 REX_EXTERN(__imp__sub_@COMMANDS@);
 double LauncherScreenRate(void* window);       // in launcher_system.cpp
 void LauncherTuneProcess();
+void LauncherWatchPlayer(u8* base);            // below, for the controller
 bool LauncherPacing();                         // in launcher_menu.cpp
 bool LauncherAdaptiveSync();
 double LauncherFrameCap();
@@ -277,6 +300,7 @@ class Pacer {
     LauncherCheatsFrame(&ctx, base, [](void* context, u8* memory, const char* text) {
       Command(*static_cast<PPCContext*>(context), memory, text);
     });
+    LauncherWatchPlayer(base);
     if (frames_++ == 0) {
       first_ = now;
     }

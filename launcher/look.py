@@ -210,7 +210,23 @@ def cover(name: str, size: QSize, scale: float, image: Path | None = None, text=
     p.setClipPath(clip)
     own = _custom(str(image), image.stat().st_mtime) if image and image.is_file() else QPixmap()
     base = hue(name)
-    if not own.isNull():
+    room, largest = w * 0.78, max(17, round(min(w / 9.5, h / 4.6)))
+    if not own.isNull() and max(own.width(), own.height()) <= 128:
+        # The small picture from the program. It stays small and sharp, on a soft and dark copy of itself.
+        blur = own.scaled(6, 6, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).scaled(96, 96, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        part = blur.size().scaled(size, Qt.KeepAspectRatioByExpanding)
+        p.drawPixmap(QRect((w - part.width()) // 2, (h - part.height()) // 2, part.width(), part.height()), blur)
+        p.fillRect(QRectF(0, 0, w, h), QColor(8, 10, 13, 110))
+        side = min(h - 28, 128)
+        place = QRectF(w - side - 14 if text else (w - side) / 2, (h - side) / 2, side, side)
+        room, largest = place.left() - 28, max(15, round(min(place.left() / 7.5, h / 6)))
+        frame = QPainterPath()
+        frame.addRoundedRect(place, 8, 8)
+        p.save()
+        p.setClipPath(frame, Qt.IntersectClip)
+        p.drawPixmap(place, own, QRectF(own.rect()))
+        p.restore()
+    elif not own.isNull():
         part = own.size().scaled(size, Qt.KeepAspectRatioByExpanding)
         p.drawPixmap(QRect((w - part.width()) // 2, (h - part.height()) // 2, part.width(), part.height()), own)
         if text:
@@ -231,11 +247,11 @@ def cover(name: str, size: QSize, scale: float, image: Path | None = None, text=
             tint.setColorAt(1, QColor.fromHsl((base + 9 * i) % 360, 110, 46 + 11 * i))
             p.fillPath(blade, tint)
     if text:
-        f = font(max(17, round(min(w / 9.5, h / 4.6))))
+        f = font(largest)
         metrics, lines, line = QFontMetrics(f), [], ""
         for word in name.split():
             longer = f"{line} {word}".strip()
-            if line and metrics.horizontalAdvance(longer) > w * 0.78:
+            if line and metrics.horizontalAdvance(longer) > room:
                 lines.append(line)
                 line = word
             else:
@@ -244,7 +260,7 @@ def cover(name: str, size: QSize, scale: float, image: Path | None = None, text=
         p.setFont(f)
         for number, line in enumerate(reversed(lines)):
             at = QPointF(14, h - 14 - number * metrics.height() * 0.96)
-            shown = metrics.elidedText(line, Qt.ElideRight, w - 28)
+            shown = metrics.elidedText(line, Qt.ElideRight, round(max(room, w * 0.4)))
             p.setPen(QColor(0, 0, 0, 120))
             p.drawText(at + QPointF(0, 1), shown)
             p.setPen(QColor("#ffffff"))

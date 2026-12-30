@@ -42,6 +42,26 @@ class CodEngine:
     noclip: int = 0       # in a client
     points: int = 0
     commands: bool = False        # understands "give"
+    health: int = 0       # in an entity
+    weapon_time: int = 0  # in a client: milliseconds until the weapon is ready again
+    grenade: int = 0      # milliseconds left on the grenade in the hand
+    events: dict = field(default_factory=dict)                   # what the weapon does -> the engine's number for it
+    levels: tuple[tuple[str, str], ...] = ()                     # name, what the engine calls it
+
+
+WAW_COD = CodEngine(
+    value=12, type=10, entity=0x82918F00, client=384, flags=436, noclip=8760, points=8376, commands=True, health=456,
+    weapon_time=64, grenade=72,
+    events={"dry": 13, "reload": 17, "reload_empty": 18, "shell": 22, "shot": 28, "last_shot": 29, "bolt": 30},
+    levels=(("Nacht der Untoten (Zombies)", "nazi_zombie_prototype"), ("Verrückt (Zombies, needs its DLC)", "nazi_zombie_asylum"),
+            ("Shi No Numa (Zombies, needs its DLC)", "nazi_zombie_sumpf"), ("Der Riese (Zombies, needs its DLC)", "nazi_zombie_factory"),
+            ("Semper Fi", "mak"), ("Little Resistance", "pel1"), ("Hard Landing", "pel2"), ("Vendetta", "sniper"),
+            ("Their Land, Their Blood", "see1"), ("Burn 'em Out", "pel1a"), ("Relentless", "pel1b"), ("Blood and Iron", "see2"),
+            ("Ring of Steel", "ber1"), ("Eviction", "ber2"), ("Black Cats", "pby_fly"), ("Blowtorch and Corkscrew", "oki2"),
+            ("Breaking Point", "oki3"), ("Heart of the Reich", "ber3"), ("Downfall", "ber3b")))
+MW3_COD = CodEngine(
+    value=8, type=6, entity=0x82F4E160, client=268, flags=316, health=336, weapon_time=512, grenade=52,
+    events={"dry": 18, "reload": 24, "reload_empty": 25, "shell": 29})
 
 
 @dataclass(frozen=True)
@@ -250,33 +270,34 @@ BY_VERSION: dict[tuple[str, str, str], KnownGame] = {
 KNOWN: dict[str, KnownGame] = {
     "74923d01a59be188e58d61f5a8694ebe4f685803": KnownGame(
         name="Call of Duty: Modern Warfare 3",
-        version=3,
+        version=4,
         manifest=("setjmp_address = 0x824C0AF0", "longjmp_address = 0x824C1590"),
         source=MW3_SOURCE,
         settings={"memory": 0},
         note="Campaign and Special Ops only. Multiplayer is a separate program on the disc.",
-        cod=CodEngine(value=8, type=6, entity=0x82F4E160, client=268, flags=316),
+        cod=MW3_COD,
     ),
     "4344dd3ba37eab7a4f2156c036f7d3a57b460505": KnownGame(
         name="Call of Duty: World at War",
-        version=6,
+        version=7,
         parts=WAW_PARTS,
         patches=WAW_PATCHES,
         settings={"memory": 0},
         note=WAW_NOTE,
-        cod=CodEngine(value=12, type=10, entity=0x82918F00, client=384, flags=436, noclip=8760, points=8376, commands=True),
+        cod=WAW_COD,
     ),
 }
 NONE = KnownGame("", 0)
 
 
 # Other editions, and the games above once a title update has changed their code. Call of Duty games on this
-# engine take nearly all of the console's memory at startup, as MW3 does.
+# engine take nearly all of the console's memory at startup, as MW3 does. `cod` is that of the disc here, and
+# engine.locate corrects it from the code of the build at hand.
 BY_TITLE: dict[str, KnownGame] = {
-    "4156081C": KnownGame(name="Call of Duty: World at War", version=4, parts=WAW_PARTS, patches=WAW_PATCHES,
-                          settings={"memory": 0}, note=WAW_NOTE),
-    "415608CB": KnownGame(name="Call of Duty: Modern Warfare 3", version=2, settings={"memory": 0},
-                          note="Campaign and Special Ops only. Multiplayer is a separate program on the disc."),
+    "4156081C": KnownGame(name="Call of Duty: World at War", version=5, parts=WAW_PARTS, patches=WAW_PATCHES,
+                          settings={"memory": 0}, note=WAW_NOTE, cod=WAW_COD),
+    "415608CB": KnownGame(name="Call of Duty: Modern Warfare 3", version=3, settings={"memory": 0},
+                          note="Campaign and Special Ops only. Multiplayer is a separate program on the disc.", cod=MW3_COD),
 }
 
 

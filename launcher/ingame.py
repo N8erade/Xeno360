@@ -98,14 +98,17 @@ SOURCE = r"""// Written by the launcher before each recompile.
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <SDL3/SDL_video.h>
 #include <imgui.h>
 #include <rex/app/app.h>
 #include <rex/kernel/heap.h>
@@ -118,6 +121,10 @@ SOURCE = r"""// Written by the launcher before each recompile.
 #include <rex/ui/window.h>
 
 #include "launcher_cheats.h"
+
+void LauncherPadTest();                        // in launcher_pad.cpp
+std::string LauncherPadState();
+void LauncherWindowPicture(void* window, const unsigned char* picture, unsigned size);         // in launcher_system.cpp
 
 namespace {
 
@@ -276,6 +283,11 @@ class LauncherSettings final : public rex::SettingOwner {
   REX_SETTING(bool, pacing, true, "Show every frame for the same time");
   REX_SETTING(bool, adaptive_sync, false, "The monitor uses G-Sync or FreeSync");
   REX_SETTING(f64, frame_cap, 0.0, "Most frames per second, 0 for no cap", rex::Range{0.0, 1000.0});
+  REX_SETTING(std::string, picture_shape, "auto", "The shape of the picture, W:H, or auto for the shape of the screen", rex::kRequiresRestart);
+  REX_SETTING(bool, pad_speaker, true, "Sounds from the speaker of a PS5 controller");
+  REX_SETTING(f64, pad_volume, 0.8, "Volume of that speaker", rex::Range{0.0, 1.0});
+  REX_SETTING(bool, pad_triggers, true, "The triggers of a PS5 controller push back");
+  REX_SETTING(bool, pad_light, true, "The light of a PS5 controller shows the health");
   REX_SETTING(std::string, cheats, "", "The cheats and patches that are switched on");
 };
 
@@ -436,6 +448,15 @@ class Menu final : public rex::ui::DialogBase {
       }
     }
     if (std::string_view(page) == "Controls") {
+      if (const std::string state = LauncherPadState(); !state.empty()) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("PS5 controller: %s", state.c_str());
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - 306 * scale);
+        if (ImGui::Button("Test the speaker", ImVec2(300 * scale, 0))) {
+          LauncherPadTest();
+        }
+        ImGui::Separator();
+      }
       Keys(scale);
     }
   }
@@ -477,7 +498,7 @@ class Menu final : public rex::ui::DialogBase {
       float value = cheat.value;
       bool on = value != cheat.normal;
       if (cheat.kind == 2) {
-        if (ImGui::Button("Do it", ImVec2(120 * scale, 0))) {
+        if (ImGui::Button(std::string_view(cheat.id).starts_with("go_") ? "Load" : "Do it", ImVec2(120 * scale, 0))) {
           LauncherCheatSet(i, 1.0f);
         }
       } else if (cheat.kind == 0 ? ImGui::Checkbox("##cheat", &on)
@@ -700,6 +721,57 @@ bool LauncherInvertsMouse() {
   return Settings().mouse_invert.Get();
 }
 
+// The shape the game shall draw in, and the runtime shall show. `own` is the one of the TV it asked for.
+double LauncherPictureShape(double own) {
+  double width = 0.0, height = 0.0;
+  const std::string text = Settings().picture_shape.Get();
+  if (const size_t colon = text.find(':'); colon != std::string::npos) {
+    width = std::strtod(text.c_str(), nullptr);
+    height = std::strtod(text.c_str() + colon + 1, nullptr);
+  } else if (rex::ui::IUISystem* ui = REX_UI()) {
+    if (const auto native = ui->GetNativeWindow(); native && native->sdl) {
+      auto* const window = static_cast<SDL_Window*>(native->sdl);
+      int w = 0, h = 0;
+      const SDL_DisplayMode* const mode = ui->GetSettings().fullscreen.Get() ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)) : nullptr;
+      if (mode) {
+        w = mode->w;
+        h = mode->h;
+      } else {
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+      }
+      width = w;
+      height = h;
+    }
+  }
+  double shape = height > 0.0 ? width / height : own;
+  if (!(shape > own + 0.01 && shape <= 4.0)) {
+    shape = own;                               // a narrower screen gets bars, because the game would show less of the sides
+  }
+  const std::string shown = shape == own ? "" : std::to_string(std::lround(shape * 1000.0)) + ":1000";
+  if (const auto status = REX_SETTINGS().SetText("gpu.xenos.present_aspect", shown); !status) {
+    LauncherNote("Launcher picture: the runtime cannot show another shape: " + status.error().message);
+    return own;
+  }
+  LauncherNote("Launcher picture: " + std::to_string(shape) + " to 1" + (shape == own ? ", as on the console" : ""));
+  return shape;
+}
+
+bool LauncherPadSpeaker() {
+  return Settings().pad_speaker.Get();
+}
+
+bool LauncherPadTriggers() {
+  return Settings().pad_triggers.Get();
+}
+
+bool LauncherPadLight() {
+  return Settings().pad_light.Get();
+}
+
+double LauncherPadVolume() {
+  return Settings().pad_volume.Get();
+}
+
 bool LauncherPacing() {
   return Settings().pacing.Get();
 }
@@ -748,9 +820,66 @@ void LauncherNote(const std::string& text) {
   REXLOG_INFO("{}", text);
 }
 
+namespace {
+
+// Every game carries a small picture of itself, which the console shows. It is a PNG in a table of the program's data.
+std::vector<unsigned char> TitlePicture(const uint8_t* memory) {
+  const auto word = [memory](uint32_t at) {
+    return uint32_t{memory[at]} << 24 | uint32_t{memory[at + 1]} << 16 | uint32_t{memory[at + 2]} << 8 | memory[at + 3];
+  };
+  constexpr uint32_t kFrom = static_cast<uint32_t>(REX_IMAGE_BASE), kTo = kFrom + static_cast<uint32_t>(REX_IMAGE_SIZE);
+  constexpr uint32_t kHeader = 24, kEntry = 18, kFree = 8, kPictures = 2, kTitle = 0x8000;
+  for (uint32_t at = kFrom; at + kHeader < kTo; at += 16) {
+    if (word(at) != 0x58444246u || word(at + 4) != 0x10000u) {      // "XDBF"
+      continue;
+    }
+    const uint32_t entries = word(at + 8), used = word(at + 12), free = word(at + 16);
+    if (entries > 4096 || free > 4096 || used > entries || kTo - at < kHeader + entries * kEntry + free * kFree) {
+      continue;
+    }
+    const uint32_t data = at + kHeader + entries * kEntry + free * kFree;
+    for (uint32_t i = 0; i < used; ++i) {
+      const uint32_t entry = at + kHeader + i * kEntry;
+      const uint32_t offset = word(entry + 10), size = word(entry + 14);
+      if ((word(entry) >> 16) != kPictures || word(entry + 2) != 0 || word(entry + 6) != kTitle || size < 64 || size > 1u << 20 ||
+          offset > kTo - data || size > kTo - data - offset || word(data + offset) != 0x89504E47u) {
+        continue;
+      }
+      return {memory + data + offset, memory + data + offset + size};
+    }
+  }
+  return {};
+}
+
+void ShowPicture(const uint8_t* memory) {
+  const std::vector<unsigned char> picture = TitlePicture(memory);
+  if (picture.empty()) {
+    return;
+  }
+  if (const rex::ui::IUISystem* ui = REX_UI()) {
+    if (const auto window = ui->GetNativeWindow()) {
+      LauncherWindowPicture(window->window, picture.data(), static_cast<unsigned>(picture.size()));
+    }
+  }
+  // The launcher shows it too. It passes a place to keep it.
+  const char* const place = std::getenv("XENO360_PICTURE");
+  if (place && *place) {
+    const std::filesystem::path path(std::u8string(reinterpret_cast<const char8_t*>(place)));
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+      std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(picture.data()),
+                                                  static_cast<std::streamsize>(picture.size()));
+    }
+  }
+}
+
+}  // namespace
+
 void LauncherStartCheats(rex::kernel::TitleRuntime& title) {
+  uint8_t* const memory = title.GetMembase().GetBase();
+  ShowPicture(memory);
   LauncherCheatRead(Settings().cheats.Get());
-  LauncherCheatsLaunch(title.GetMembase().GetBase());
+  LauncherCheatsLaunch(memory);
 }
 
 void LauncherAddMenu(rex::ui::IUISystem& ui) {

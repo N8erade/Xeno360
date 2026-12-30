@@ -8,7 +8,7 @@ compiles that C++ for your PC.
 No game, game file or game code is included here. You need your own copy of the game, ripped from your own disc.
 Xeno360 is an independent project and is not affiliated with Microsoft or any game's publisher.
 
-**[Download the newest Xeno360.exe](https://github.com/N8erade/Xeno360/releases/latest)** (Windows)
+**[Download the newest Xeno360.exe](https://github.com/N8erade/Xeno360/releases/latest)**. Xeno360 is for Windows only for now.
 
 ## Expect some games not to work
 
@@ -18,10 +18,10 @@ Many games need fixes written for that one game.
 
 ## Install
 
-You need a 64-bit Intel or AMD PC and an internet connection. Allow about 40 GB of free space for the tools and
+You need Windows on a 64-bit Intel or AMD PC, and an internet connection. Allow about 40 GB of free space for the tools and
 one large game.
 
-**Windows:** put `Xeno360.exe` in a folder of its own, such as `C:\Xeno360`, and open it. It is portable. The
+Put `Xeno360.exe` in a folder of its own, such as `C:\Xeno360`, and open it. It is portable. The
 first start unpacks the launcher, its Python, the ReXGlue SDK, Clang, CMake and Ninja into one folder beside it:
 
 ```
@@ -51,16 +51,19 @@ missing** gets them from Microsoft and shows the progress. Windows asks for perm
 The file is not signed with a paid certificate, so Windows may show "Windows protected your PC" the first time. Choose
 More info, then Run anyway.
 
-**Windows, from the source folder:** double-click `install-windows.bat`, then use `start-windows.bat`. To build the exe,
+**From the source folder:** double-click `install-windows.bat`, then use `start-windows.bat`. To build the exe,
 see `packaging/build_windows_exe.py`.
-
-**Linux** (Ubuntu 24.04 or newer): run `./install-linux.sh`, then `./start-linux.sh`.
 
 Then add your disc image, package file or extracted folder, press **Recompile**, and then **Play**. The Setup page
 in the launcher shows what is installed and can install anything missing.
 
 The library shows every game as a card with its next step. **Settings** starts with the choices most people need, and
-**Show every setting** opens the rest. More > Choose a cover picture replaces the drawn cover.
+**Show every setting** opens the rest.
+
+**Pictures.** A game's cover comes from the game itself. Many later discs hold the artwork that the console showed in its
+menus, and Xeno360 reads it when you add the game. Every game also has a small picture inside its program, which appears
+after the first start, and which the window and the taskbar show while you play. More > Choose a cover picture replaces the
+cover with your own.
 
 ## Compatibility
 
@@ -80,14 +83,16 @@ The **Cheats** tab has switches for the selected game, and the F1 menu has the s
 that was recompiled before they existed needs one more recompile. Until then it plays as before.
 
 - **World at War and Modern Warfare 3** have cheats made for Xeno360: god mode, endless ammo and sprint, enemies that
-  ignore you, no fall damage, game speed, running speed, jump height, gravity, knife reach, field of view and third
-  person. World at War also has flying through walls, endless Zombies points, and buttons that refill ammo and give
-  every weapon. They work with the USA/Europe discs. The launcher finds the game's settings by name while it runs, and
-  a cheat it cannot find is marked **Not found in this game**.
-- **More than 400 other discs** have community patches from
+  ignore you, no fall damage, game speed, running speed, jump height, gravity, knife reach, field of view, third
+  person, laser sight, hidden weapon and full brightness. World at War also has flying through walls, endless Zombies points,
+  and buttons that refill ammo, give every weapon, or load any mission or Zombies map. They work with the USA/Europe discs, and
+  with title updates: each recompile finds the player and the game's settings again in the updated code. A cheat that is not
+  in your version is marked **Not found in this game**.
+- **More than 500 other discs and title updates** have community patches from
   [xenia-canary/game-patches](https://github.com/xenia-canary/game-patches): cheats, higher frame rates and picture changes.
-  They were made for an emulator that changes the game's instructions. Xeno360 downloads the file for your exact disc
-  when you ask for it, and translates each patch into a switch. One that needs new code of its own is left out, and
+  They were made for an emulator that changes the game's instructions. Xeno360 looks there for the file that
+  fits your exact disc and title update when you ask for it, and translates each patch into a switch. **Add a file** takes
+  a `.patch.toml` you already have. One that needs new code of its own is left out, and
   the tab says why. Nobody has tested them with recompiled games.
 
 Cheats can break scripted scenes. Keep a save from before. Everything here is for playing alone on your own PC.
@@ -101,6 +106,16 @@ Cheats can break scripted scenes. Keep a save from before. Everything here is fo
 - **Frame rate cap** only lowers the frame rate.
 - **Detail** covers filtering, anti-aliasing, texture memory and accuracy. Draw distance, shadow quality and
   models are part of the game itself, so changing them takes a patch for that game.
+
+## Ultrawide screens
+
+World at War and Modern Warfare 3 draw in the real shape of your screen, such as 21:9 at 3440 × 1440. The view keeps its
+height and shows more of the world at the sides. Nothing is cropped, and the menus, crosshair and text keep their proportions.
+**Picture shape** under Display is on Automatic, which goes by the screen in fullscreen and by the window otherwise. You can
+also choose a shape yourself, or 16:9 as on the console. It counts from the next start of the game.
+
+The game's own picture stays 16:9 inside and has wider pixels then, so choose a render resolution of 3× or 4×. Films and
+full-screen images, such as loading screens, are stretched, because they were made for 16:9.
 
 ## Smooth frame rate
 
@@ -139,6 +154,19 @@ it directly, so the view turns exactly as far as you move the mouse. It has been
 In vehicles and on some mounted guns the game may only listen to the stick: set **Mouse aiming** to **Right stick** there.
 In every other game the mouse always acts as the right stick. The games still show controller buttons on screen.
 
+## PS5 controller
+
+In World at War and Modern Warfare 3, a PS5 controller (DualSense) does more than vibrate:
+
+- **Speaker.** You hear an empty weapon click, each step of a reload, shells going in, and a grenade: the pin, then ticks
+  that speed up as it cooks. Windows can only reach the speaker through the **USB cable**, not over Bluetooth.
+- **Triggers.** Fire has a pressure point, which goes away when the weapon is empty. Aim is slightly heavier.
+- **Light.** Green to red with your health, pulsing when it is low.
+
+Each has a switch under Controls and in the F1 menu, which also shows whether the controller was found and has a button to
+test the speaker. The sounds are made by Xeno360, not taken from the game, which still plays its own. If your PC
+plays all of its sound through the controller, choose your speakers again under Sound in the Windows settings.
+
 ## Updates and DLC
 
 On the **Updates and DLC** tab, add the files you copied from your own console, or a whole folder such as `Content` from
@@ -147,7 +175,7 @@ a USB drive. You can also drop them on the window. The launcher keeps the ones m
 - **DLC** is unpacked into the game's saves folder and needs no recompile. Its license is taken from the file as it is.
 - **A title update** changes the game's code, so the game has to be recompiled after adding or removing one. It has to
   match the edition of your disc (its media ID). Fixes that the launcher knows by position stop applying then, except
-  those it can find again: for World at War that is both the audio fix and the Nazi Zombies switches.
+  those it can find again: for World at War that is the audio fix, the Nazi Zombies switches and the cheats.
 - A mod inside a disc image may stop working with a title update, because mods are made for one version.
 
 ## What the launcher repairs by itself
@@ -184,12 +212,13 @@ engine's parts in the cheats follow [codxe](https://github.com/Lierrmm/codxe) (M
 ## Your files
 
 Game files are only read. Everything the launcher makes is in `Xeno360 Data` beside the .exe. When
-it runs from the source folder, that is `%LOCALAPPDATA%\Recomp` on Windows or `~/.local/share/recomp-launcher` on Linux. The recompiled program contains the game's code, so keep it to
-yourself, as you would the disc image.
+it runs from the source folder, that is `%LOCALAPPDATA%\Recomp`. The recompiled program contains the game's code, so keep it
+to yourself, as you would the disc image.
 
 ## Tests
 
-`python -m unittest discover tests` uses a small original PowerPC program, not a game.
+`python -m unittest discover tests` uses a small original PowerPC program, not a game. The tests also run on Linux, with
+`XENO360_TEST=1`.
 `tests\test_windows_installer.ps1` checks the Windows installer without installing anything. `packaging/make_data.py` renews
 the lists of community patches and PC versions.
 

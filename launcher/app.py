@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import VERSION, cheats, community, compat, content, move, shaders, update
+from . import VERSION, cheats, community, compat, content, move, pictures, shaders, update
 from .gamefiles import GameFileError
 from .look import (
     AMBER, BLUE, GRAY, GREEN, RED, Badge, Card, Cards, NavButton, NoWheelCombo, NoWheelSlider, Picture, button, empty, label, row,
@@ -28,7 +28,8 @@ from .toolchain import NO_WINDOW, WINDOWS, Cancelled, Toolchain, installer_comma
 
 LIBRARY, GAME, COMPATIBILITY, SETUP = range(4)             # pages of the window
 # The settings most people want. The rest shows with "Show every setting".
-ESSENTIAL = {"window", "monitor", "pacing", "adaptive", "paced_cap", "cap", "volume", "language"}
+LOOKED = 1                                     # raise it when pictures.look finds more than before
+ESSENTIAL = {"window", "wide", "monitor", "pacing", "adaptive", "paced_cap", "cap", "volume", "language"}
 SETTING_PAGES = ("Display", "Frame rate", "Detail", "Sound")
 STATUS_COLORS = {"great": GREEN, "good": GREEN, "starts": AMBER, "broken": RED, "port_working": BLUE, "port_beta": BLUE, "port_early": GRAY}
 
@@ -47,6 +48,7 @@ class Worker(QObject):
     update = Signal(str, str, str)             # state, version, text
     patches = Signal(str, str)                 # game id, what went wrong
     compat = Signal(str)                       # what went wrong
+    picture = Signal(str)                      # game id
 
 
 class OptionRow(QFrame):
@@ -204,6 +206,7 @@ class Window(QMainWindow):
         self.adding = False
         self.running: dict[str, subprocess.Popen] = {}
         self.fetching = False                  # community patches
+        self.looking: set[str] = set()         # games whose files are searched for a picture
         self.reading = False                   # compatibility lists
         self.logs: dict[str, list[str]] = {}
         self.messages: dict[str, tuple[str, bool]] = {}
@@ -220,7 +223,7 @@ class Window(QMainWindow):
             (self.events.built, self.on_built), (self.events.download, self.on_download),
             (self.events.installed, self.on_installed), (self.events.checked, self.on_checked),
             (self.events.exited, self.on_exited), (self.events.added, self.on_added),
-            (self.events.update, self.on_update), (self.events.patches, self.on_patches), (self.events.compat, self.on_compat),
+            (self.events.update, self.on_update), (self.events.patches, self.on_patches), (self.events.picture, self.on_picture), (self.events.compat, self.on_compat),
         ):
             signal.connect(slot)
         self.setWindowTitle("Xeno360")
@@ -247,7 +250,7 @@ class Window(QMainWindow):
         self.refresh_library()
         self.check_tools()
         if not supported_machine():
-            self.setup_note.setText("This launcher needs a 64-bit Intel or AMD PC with Windows or Linux.")
+            self.setup_note.setText("Xeno360 needs a 64-bit Intel or AMD PC with Windows.")
 
     # -- building the window ---------------------------------------------------
     def _sidebar(self):
@@ -387,7 +390,7 @@ class Window(QMainWindow):
         self.rebuild_action = menu.addAction("Recompile again", self.start_build)
         menu.addAction("Rename", self.rename_game)
         menu.addAction("Choose a cover picture", self.pick_cover)
-        self.cover_action = menu.addAction("Use the drawn cover", self.drop_cover)
+        self.cover_action = menu.addAction("Use the game's own picture", self.drop_cover)
         self.move_action = menu.addAction("Game files have moved", self.relocate_game)
         menu.addAction("Open saves folder", lambda: self.open_path("saves"))
         menu.addAction("Open project folder", lambda: self.open_path("project"))
@@ -715,8 +718,34 @@ class Window(QMainWindow):
         return page
 
     # -- library -----------------------------------------------------------------
-    def cover_of(self, game: Game) -> Path:
+    @staticmethod
+    def own_cover(game: Game) -> Path:
         return game.folder / "cover.png"
+
+    def look_for_pictures(self):
+        """Reads the artwork from the discs, once for each game."""
+        waiting = [g for g in self.library.games if g.looked != LOOKED and g.id not in self.looking and g.source.root.exists()]
+        if not waiting or not self.tools.rexglue.exists():
+            return
+        self.looking |= {g.id for g in waiting}
+
+        def work():
+            for game in waiting:
+                pictures.look(game, self.tools)
+                self.events.picture.emit(game.id)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_picture(self, game_id):
+        self.looking.discard(game_id)
+        if game := self.find(game_id):
+            game.looked = LOOKED
+            game.save()
+            self.show_cover(game)
+
+    def show_cover(self, game):
+        self.show_cards()
+        if self.game is game:
+            self.picture.show_game(game.name, game.cover())
 
     def state_of(self, game: Game) -> tuple[str, str, str]:
         """What a card says about a game, in which color, and its next step."""
@@ -740,7 +769,7 @@ class Window(QMainWindow):
                 if a != "Show":
                     self.main_action()
             known = compat.for_game(game, self.library.home)
-            card = Card(game.name, self.cover_of(game), state, color, action, action != "Recompile" or not self.building, act,
+            card = Card(game.name, game.cover(), state, color, action, action != "Recompile" or not self.building, act,
                         (known.label, STATUS_COLORS[known.status]) if known else None)
             card.opened.connect(lambda g=game: self.open_game(g.id))
             cards.append(card)
@@ -787,8 +816,8 @@ class Window(QMainWindow):
         if not game:
             return
         self.name_label.setText(game.name)
-        self.picture.show_game(game.name, self.cover_of(game))
-        self.cover_action.setVisible(self.cover_of(game).exists())
+        self.picture.show_game(game.name, game.cover())
+        self.cover_action.setVisible(self.own_cover(game).exists())
         facts = [game.source.kind_label]
         if game.source.disc:
             facts.append(game.source.disc)
@@ -839,6 +868,7 @@ class Window(QMainWindow):
         except (GameFileError, OSError) as error:
             QMessageBox.warning(self, "This game cannot be added", str(error))
             return
+        self.look_for_pictures()
         self.refresh_library(game)
 
     def add_file(self):
@@ -902,13 +932,13 @@ class Window(QMainWindow):
         reader = QImageReader(path)
         reader.setAutoTransform(True)
         picture = reader.read()
-        if picture.isNull() or not picture.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(self.cover_of(self.game)), "PNG"):
+        if picture.isNull() or not picture.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(self.own_cover(self.game)), "PNG"):
             QMessageBox.warning(self, "That picture cannot be used", "Choose a PNG or JPEG file.")
             return
         self.refresh_game()
 
     def drop_cover(self):
-        self.cover_of(self.game).unlink(missing_ok=True)
+        self.own_cover(self.game).unlink(missing_ok=True)
         self.refresh_game()
 
     # -- how well it runs ----------------------------------------------------------
@@ -1158,7 +1188,10 @@ class Window(QMainWindow):
             box.addWidget(row(title, text, *controls, name="panel", space=14))
             box.addSpacing(10)
         if problem:
-            panel("The community patches could not be loaded", problem)
+            panel("Community patches", problem)
+        if game.known.cod and not cheats.in_house(game):
+            panel("Xeno360's own cheats do not fit this version of the game", "The recompile did not find the player or the frame in its code. "
+                  + ("Remove the title update to use them." if game.update else "It is another edition than the ones they were made with."))
         if game.needs_cheats and not busy:
             recompile = button("Recompile", self.start_build, "small_primary")
             recompile.setEnabled(not self.building and not playing)
@@ -1170,11 +1203,18 @@ class Window(QMainWindow):
                   "scene, so keep a save from before.", button("Turn everything off", self.clear_cheats, "small"))
         group = ""
         values = game.switch_values() if items else {}
+        levels = [item for item in items if item.group == cheats.LEVELS]
+        if levels:                             # buttons for the game itself, so one line is enough here
+            items = tuple(item for item in items if item not in levels)
         for item in items:
             if item.group != group:
                 group = item.group
                 self._cheat_heading(group)
             box.addWidget(self._cheat_row(game, item, values))
+        if levels:
+            self._cheat_heading(cheats.LEVELS)
+            box.addWidget(row(f"{len(levels)} missions and maps", "Press F1 while you play, open Cheats, and choose one. It leaves the "
+                              "level you are in.", label("In the F1 menu", "help")))
         if starting:
             if group != "This game":
                 self._cheat_heading("This game")
@@ -1183,20 +1223,19 @@ class Window(QMainWindow):
                                  lambda key, value, g=game: self.extra_changed(g, key, value))
                 line.show_value(game.patch_on(patch))
                 box.addWidget(line)
-        if file:
-            box.addSpacing(18)
-            stored = community.stored(game).exists()
-            fetch = button("Look for new ones" if stored else "Get them", self.fetch_patches, "small" if stored else "small_primary")
-            fetch.setEnabled(not self.fetching and not busy)
-            controls = [button("Remove", self.drop_patches, "small", "Remove the community patches"), fetch] if stored else [fetch]
-            controls[0].setEnabled(not busy)
-            panel("Community patches" if stored else "There are community patches for this disc",
-                  "Cheats, frame rate and picture changes that players of the Xenia emulator made. Xeno360 downloads them from "
-                  "github.com/xenia-canary/game-patches and converts what it can. They were not tested with recompiled games.", *controls)
-        elif not items and not starting:
-            panel("No cheats for this game yet", "Xeno360 has cheats of its own for World at War and Modern Warfare 3, and can convert "
-                  "community patches for more than 400 other discs. There is nothing for this one"
-                  + (" while a title update is installed." if game.update else "."))
+        box.addSpacing(18)
+        stored = bool(community.patches(game))
+        fetch = button("Look for new ones" if stored else "Get them" if file else "Look in the database", self.fetch_patches,
+                       "small_primary" if file and not stored else "small")
+        fetch.setEnabled(not self.fetching and not busy and bool(game.source.media_id.strip("0")))
+        own = button("Add a file", self.add_patches, "small", "A .patch.toml file made for the Xenia emulator")
+        controls = [button("Remove", self.drop_patches, "small", "Remove the community patches")] if stored else []
+        for control in (*controls, own):
+            control.setEnabled(not busy and not self.fetching)
+        panel("Community patches" if stored else "There are community patches for this game" if file else "Community patches from the internet",
+              "Cheats, frame rate and picture changes that players of the Xenia emulator made. Xeno360 downloads them from "
+              "github.com/xenia-canary/game-patches, the emulator's own collection. They are plain text, and only the ones that "
+              "fit this exact version of the game are used. They were not tested with recompiled games.", *controls, own, fetch)
         box.addStretch(1)
 
     def _cheat_heading(self, text):
@@ -1234,6 +1273,17 @@ class Window(QMainWindow):
             except Exception as error:
                 self.events.patches.emit(game.id, str(error))
         threading.Thread(target=work, daemon=True).start()
+
+    def add_patches(self):
+        path = QFileDialog.getOpenFileName(self, "Choose a patch file", "", "Xenia patch files (*.toml);;All files (*)")[0]
+        if not path:
+            return
+        try:
+            community.add(self.game, Path(path))
+        except (OSError, ValueError) as error:
+            self.load_cheats(f"{Path(path).name} was not added. {error}")
+            return
+        self.load_cheats()
 
     def on_patches(self, game_id, problem):
         self.fetching = False
@@ -1387,6 +1437,8 @@ class Window(QMainWindow):
             return
         self.running[game.id] = process
         self.messages.pop(game.id, None)
+        if not game.picture.exists():          # the game brings its picture when it starts
+            QTimer.singleShot(20000, lambda: self.show_cover(game))
         started = time.monotonic()
 
         def wait():
@@ -1404,6 +1456,7 @@ class Window(QMainWindow):
         if not game:
             return
         game.played += seconds
+        self.show_cover(game)                  # the first start brings the game's picture
         game.save()
         reason = game.learn_from_crash() if code else ""
         reason = reason or (game.crash_reason() if code or seconds < 60 else "")
@@ -1461,6 +1514,7 @@ class Window(QMainWindow):
             self.show_setup()                      # a new PC needs this first
         self.setup_shown = True
         self.refresh_game()
+        self.look_for_pictures()
 
     def install_missing(self):
         """The SDK is installed here. Anything else goes to the system installer in its own window."""
@@ -1470,25 +1524,19 @@ class Window(QMainWindow):
         root = Path(__file__).resolve().parent.parent
         command = installer_command(root)
         if not command:
-            self.setup_note.setText(f"Open a terminal and run: {root / 'install-linux.sh'}")
+            self.setup_note.setText("Xeno360 can install these only on Windows.")
             return
-        if WINDOWS and not self.confirm_install():
+        if not self.confirm_install():
             return
         self.install_button.setEnabled(False)
         self.recheck_button.setEnabled(False)
-        self.setup_note.setText("Starting" if WINDOWS else "Continue in the installer window. This page updates when it finishes.")
+        self.setup_note.setText("Starting")
         self.setup_bar.setRange(0, 0)
         self.setup_bar.show()
 
         def work():
             try:
-                if WINDOWS:
-                    self.events.installed.emit(self.run_windows_installer(command, root))
-                    return
-                subprocess.run(command, cwd=root)
-                if not self.tools.rexglue.exists():
-                    self.tools.install_sdk(self.events.download.emit, self.cancel_install.is_set)
-                self.events.installed.emit("")
+                self.events.installed.emit(self.run_windows_installer(command, root))
             except Exception as error:
                 self.events.installed.emit(f"The installer could not finish: {error}")
         threading.Thread(target=work, daemon=True).start()

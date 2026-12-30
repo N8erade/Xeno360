@@ -13,8 +13,8 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .gamefiles import GameFileError, GameSource, identify
-from .known_games import KNOWN, KnownGame, lookup, patch_manifest, patch_source
-from . import cheats, community, engine, ingame, pacing, repairs, shaders
+from .known_games import KNOWN, CodEngine, KnownGame, lookup, patch_manifest, patch_source
+from . import cheats, community, engine, ingame, pacing, pad, repairs, shaders, wide
 from .settings import SettingsFile
 from .toolchain import NO_WINDOW, PLATFORM, SDK_VERSION, WINDOWS, Cancelled, Toolchain
 
@@ -92,6 +92,7 @@ class Game:
     left_out: dict[str, str] = field(default_factory=dict)             # community patches that do not fit, and why
     rating: str = ""                                   # how well it runs, one of compat.RATINGS
     played: float = 0.0                                # seconds
+    looked: int = 0                                    # the version of pictures.look that searched the game's files
 
     # -- storage -------------------------------------------------------------
     def save(self):
@@ -156,9 +157,28 @@ class Game:
 
     @property
     def supports(self) -> set[str]:
-        """What the launcher found in this game's code: aim, pacing."""
-        return {kind for kind in ("aim", "pacing") if self.repairs.get(kind)} | (
-            set() if self.repairs.get("pacing") else {"no pacing"})
+        """What the launcher found in this game's code: aim, pacing, wide, weapon."""
+        return {kind for kind in ("aim", "pacing", "wide") if self.repairs.get(kind)} | ({"weapon"} if self.has_weapon else set()) | (
+            {f"no {kind}" for kind in ("pacing", "wide") if not self.repairs.get(kind)})
+
+    @property
+    def has_weapon(self) -> bool:
+        """The game tells what the player's weapon does, for the PS5 controller."""
+        return bool(self.repairs.get("events") and self.repairs.get("pacing") and self.cod and self.cod.events)
+
+    @property
+    def picture(self) -> Path:
+        """The small picture inside the game's program. The game puts it here when it starts."""
+        return self.folder / "icon.png"
+
+    @property
+    def art(self) -> Path:
+        """Artwork from the disc, which not every game has. See pictures.py."""
+        return self.folder / "art.img"
+
+    def cover(self) -> Path | None:
+        """The player's own choice, the artwork of the disc, or the small picture of the program."""
+        return next((p for p in (self.folder / "cover.png", self.art, self.picture) if p.is_file()), None)
 
     def set_update(self, update: dict):
         self.update = update
@@ -215,13 +235,26 @@ class Game:
         self.save()
 
     # -- cheats and patches --------------------------------------------------
+    @property
+    def exact(self) -> bool:
+        """This is the very build that the launcher's fixes were written for."""
+        return not self.update and self.source.digest in KNOWN
+
+    @property
+    def cod(self) -> CodEngine | None:
+        """Where this build keeps the player. None until a recompile has looked, unless the build is known."""
+        known = self.known.cod
+        if not known or self.exact:
+            return known
+        return replace(known, **found) if (found := self.repairs.get("cod")) else None
+
     def patch_on(self, patch) -> bool:
         return self.options.get(patch.id, patch.default)
 
     def play_env(self) -> dict[str, str]:
         """What the game's own fixes read when they start. The rest is in the settings, so it can change while playing."""
         return {**os.environ, **{f"RECOMP_PATCH_{p.id.upper()}": "1" if self.patch_on(p) else "0"
-                                 for p in self.known.patches}}
+                                 for p in self.known.patches}, "XENO360_PICTURE": str(self.picture)}
 
     def switch_defaults(self) -> dict[str, float]:
         return {p.id: float(self.patch_on(p)) for p in self.known.patches if p.sites}
@@ -438,7 +471,7 @@ class Game:
         out = known.source
         for part in known.parts:
             # Before the first translation nothing is located yet. The exact build is known without looking.
-            exact = "" if self.update or self.source.digest not in KNOWN else part.address
+            exact = part.address if self.exact else ""
             if address := shapes.get(part.address, exact):
                 out += part.source.replace(part.address, address)
         aim = self.repairs.get("aim")
@@ -446,7 +479,9 @@ class Game:
             out += engine.aim_source(aim)
         if self.repairs.get("pacing"):
             out += pacing.source(self.repairs["pacing"])
-        return out
+        if self.repairs.get("wide"):
+            out += wide.source(self.repairs["wide"])
+        return out + (pad.source(self.cod, self.repairs["events"]) if self.has_weapon else pad.NO_SOURCE)
 
     def _write_source(self):
         """Adds the launcher's replacement functions to the program. Your own hooks file is not touched."""
@@ -469,12 +504,18 @@ class Game:
             text = text.replace(hooks, f"{hooks} {name}", 1)
         menu, system, switches = "src/launcher_menu.cpp", "src/launcher_system.cpp", "src/launcher_cheats.cpp"
         _write_if_changed(self.project / switches, f'#include "generated/default/{self.id}_pch.h"\n'
-                          + cheats.source(items, self.known.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data))
-        _write_if_changed(self.project / menu, ingame.source(self.name, self.supports))
+                          + cheats.source(items, self.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data))
+        _write_if_changed(self.project / menu, f'#include "generated/default/{self.id}_pch.h"\n'
+                          + ingame.source(self.name, self.supports))
         _write_if_changed(self.project / system, pacing.SYSTEM_SOURCE)
-        for extra in (menu, system, switches):
+        controller = "src/launcher_pad.cpp"
+        _write_if_changed(self.project / controller, pad.CODE if self.has_weapon else pad.NO_CODE)
+        for extra in (menu, system, switches, controller):
             if extra not in text:
                 text = text.replace(name, f"{name} {extra}", 1)
+        if "SDL3::SDL3" not in text:                    # the controller code talks to it. It comes with the SDK
+            text += (f"\n# Added by the launcher for src/launcher_pad.cpp.\ntarget_link_libraries({self.id}_common PRIVATE SDL3::SDL3)\n"
+                     f"target_link_libraries({self.id} PRIVATE SDL3::SDL3)\n")
         _write_if_changed(cmake, text)
         main = self.project / "src/main.cpp"
         _write_if_changed(main, ingame.add_to_main(main.read_text("utf-8")))
@@ -634,9 +675,9 @@ class Builder:
         generated = game.project / "generated" / "default"
         found = repairs.scan(generated)
         located = engine.scan(generated, {part.address: part.shape for part in game.known.parts})
-        located = {"aim": {}, "pacing": {}, **located}
+        located = {"aim": {}, "pacing": {}, "cod": {}, "events": "", "wide": {}, **located}
         for part in game.known.parts:
-            if part.address not in located["shapes"] and (game.update or game.source.digest not in KNOWN):
+            if part.address not in located["shapes"] and not game.exact:
                 self.on_log(f"Launcher: the function at {part.address} was not found in this version, so its fix is left out.")
         for kind in ("jumps", "functions"):              # repaired ones no longer show, so keep them
             found[kind] = sorted({*game.repairs.get(kind, []), *found.get(kind, [])})
@@ -650,6 +691,11 @@ class Builder:
             game.write_manifest()
             if located["pacing"]:
                 self.on_log("Launcher: found how this game shows its frames, so it can pace them evenly.")
+            if located["wide"]:
+                self.on_log("Launcher: found where this game notes the shape of the screen, for ultrawide pictures.")
+            if game.known.cod:
+                self.on_log("Launcher: found the player in the game's memory, for the cheats." if game.cod else
+                            "Launcher: did not find the player in this version of the game, so it has no cheats.")
             if located["aim"]:
                 self.on_log("Launcher: found how this game turns the view, so the mouse can aim directly.")
             if before != (game.manifest.read_text("utf-8"), game._jumps()):

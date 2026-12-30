@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]
 import make_test_xex as maker
 from unittest import mock
 
-from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, ppc, repairs, settings, shaders, toolchain, update
+from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, pad, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
 from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
 from launcher.toolchain import Cancelled, Toolchain
 
@@ -196,19 +196,19 @@ class Content(Base):
             content.install(self.game, content.read(self.write("x", [("a", b"1")], 2, 0x12345678, "Other")), TOOLS)
 
     def test_loose_patch_and_undo(self):
-        self.assertTrue(self.game.known.parts and self.game.known.version == 6)
+        self.assertTrue(self.game.known.parts and self.game.known.version == 7)
         self.game.repairs, self.game.fixes = {"jumps": ["82000000"]}, {"default": {"0x82000000": "bl"}}
         patch = self.box / "default.xexp"
         patch.write_bytes(maker.xexp((self.dir / "default.xex").read_bytes(), 9))
         self.assertEqual(content.install(self.game, content.read(patch), TOOLS), "")
         self.assertEqual((self.game.repairs, self.game.fixes, self.game.update["version"]), ({}, {}, "0.0.0.9"))
-        self.assertEqual(self.game.known.version, 4)              # fixes for the disc's exact code no longer apply
+        self.assertEqual(self.game.known.version, 5)              # fixes for the disc's exact code no longer apply
         self.assertTrue(self.game.known.patches)                  # but the ones that can move do
         self.assertEqual(sorted(p.name for p in self.game.patched.iterdir()), ["default.xex", "default.xexp"])
         self.assertIn(f"--title.game_vfs_overlay={self.game.patched}", self.game.play_command())
         self.assertEqual(Library(self.dir / "home").games[0].update, self.game.update)
         content.remove_update(self.game)
-        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (6, False, 6))
+        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (7, False, 6))
 
     def test_patch_for_another_edition_is_reported(self):
         patch = self.box / "default.xexp"
@@ -563,7 +563,7 @@ CODE = [("82001000", ["li r3,1", "beq cr6,0x8200100c", "bl 0x82001100", "rlwinm 
 
 def patch_file(*entries) -> str:
     """entries: (name, [(kind, address, value)])"""
-    out = ['title_id = "54455354"']
+    out = ['title_id = "54455354"', 'media_id = "1234ABCD"']
     for name, writes in entries:
         out += ["[[patch]]", f'name = "{name}"', 'author = "someone"']
         for kind, address, value in writes:
@@ -612,14 +612,45 @@ class Patches(Base):
         game = Library(self.dir / "home").add(self.folder(media=0x1234ABCD))
         with mock.patch.object(community, "_index", lambda: {"54455354/1234ABCD": "Some Game.patch.toml"}):
             text = patch_file(("60 FPS", [("be32", 0x82001000, "0x60000000")]))
-            with mock.patch("launcher.net.read", lambda url, limit: text.encode()) as _:
+            asked = []
+
+            def answer(url, limit=0, body=text, names=()):
+                asked.append(url)
+                return (json.dumps({"tree": [{"path": n} for n in names]}) if url == community.LISTING else body).encode()
+            with mock.patch("launcher.net.read", answer):
                 community.fetch(game)
             self.assertEqual([s.group for s in cheats.switches(game)], ["Community patches"])
-            with mock.patch("launcher.net.read", lambda url, limit: text.replace("54455354", "11111111").encode()):
-                self.assertRaises(ValueError, community.fetch, game)
-            game.update = {"id": "x", "name": "TU1"}
-            self.assertEqual(community.patches(game), [])
-        self.assertGreater(len(community._index()), 400)
+            with mock.patch("launcher.net.read", lambda url, limit=0: answer(url, body=text.replace("54455354", "11111111"))):
+                self.assertRaisesRegex(LookupError, "nothing for this disc", community.fetch, game)
+            # A title update moves the addresses, so its own file is needed. The list on the internet can have new ones.
+            game.patched.mkdir()
+            (game.patched / "default.xexp").write_bytes(maker.xexp((game.source.root / "default.xex").read_bytes(), 0x308))
+            game.update = {"id": "x", "name": "TU3"}
+            self.assertEqual((community.patches(game), community.file_for(game)), ([], ""))
+            names = ["54455354 - Some Game.patch.toml", "54455354 - Some Game MP (TU3).patch.toml", "54455354 - Some Game (TU3).patch.toml",
+                     "11111111 - Other (TU3).patch.toml"]
+            asked.clear()
+            with mock.patch("launcher.net.read", lambda url, limit=0: answer(url, names=names)):
+                community.fetch(game)
+            self.assertEqual([u.rpartition("/")[2] for u in asked[1:]], ["54455354%20-%20Some%20Game%20%28TU3%29.patch.toml"])
+            self.assertEqual(len(community.patches(game)), 1)
+        self.assertGreater(len(community._index()), 500)
+
+    def test_a_file_of_the_player_has_to_fit(self):
+        game = Library(self.dir / "home").add(self.folder(media=0x1234ABCD))
+        path = self.dir / "mine.patch.toml"
+        text = patch_file(("60 FPS", [("be32", 0x82001000, "0x60000000")]))
+        for wrong, why in ((text.replace("1234ABCD", "00000001"), "another edition"), (text.replace("54455354", "11111111"), "another game"),
+                           ("hello", "not a patch file"), ("a = 1", "not a patch file")):
+            path.write_text(wrong)
+            with self.assertRaisesRegex(ValueError, why):
+                community.add(game, path)
+        path.write_text(text)
+        community.add(game, path)
+        self.assertEqual(len(community.patches(game)), 1)
+        other = path.rename(self.dir / "mine (TU2).patch.toml")
+        with self.assertRaisesRegex(ValueError, "title update 2. This game has none"):
+            community.add(game, other)
 
     def folder(self, **kind) -> Path:
         place = self.dir / "Some Game"
@@ -629,7 +660,9 @@ class Patches(Base):
 
     def test_switches_are_kept_in_the_settings(self):
         game = Library(self.dir / "home").add(self.folder(title_id=0x4156081C, digest=bytes.fromhex("4344dd3ba37eab7a4f2156c036f7d3a57b460505")))
-        self.assertEqual(cheats.in_house(game), ())                    # needs the place where the game shows its frames
+        self.assertGreater(len(cheats.in_house(game)), 30)             # shown before the first recompile too
+        game.repairs = {"pacing": {}}
+        self.assertEqual(cheats.in_house(game), ())                    # they need the place where the game shows its frames
         game.repairs = {"pacing": {"present": "82000000"}}
         self.assertEqual(game.switch_values()["fov"], 65)
         game.set_switch("god", 1)
@@ -640,6 +673,100 @@ class Patches(Base):
         game.clear_switches()
         self.assertEqual((game.switch_values()["god"], game.switch_values()["speed"]), (0, 1))
         self.assertEqual(cheats.read("a=1;b;=3;c=x;d=2"), {"a": 1, "d": 2})
+
+
+class Updated(Base):
+    """A title update moves everything the cheats and the PS5 controller need."""
+    def code(self, entity=0x8293A280, value=16):
+        high, low = (entity + 0x8000) >> 16, (entity + 0x8000 & 0xFFFF) - 0x8000
+        address = 0x82000000
+        for _ in range(300):
+            yield f"{address:08X}", [f"lis r10,{high - 0x10000}", "li r9,888", f"addi r8,r10,{low}", "lis r11,-32085", "lwz r11,25260(r11)",
+                                     f"lbz r10,{value}(r11)", "blr"]
+            address += 0x20
+        yield "820F1DE8", ["mr r11,r4", "mr r5,r3", "li r4,0", "mr r3,r11", "b 0x820efc08"]
+
+    def found(self, code):
+        places = engine.Engine()
+        for address, lines in code:
+            places.read(address, lines, engine.fingerprint(lines))
+        return places
+
+    def test_the_player_is_found_again(self):
+        places = self.found(self.code())
+        self.assertEqual((places.found()["entity"], places.found()["value"], places.events), (0x8293A280, 16, ["820EFC08"]))
+        self.assertEqual(self.found([*self.code(), *self.code(0x82AAAAA0, 20)]).found(), {})          # two answers are none
+
+    def test_the_shape_of_the_screen_is_found(self):
+        lines = ["lis r10,-31563", "lwz r11,8(r30)", "addi r31,r10,25228", "stfs f0,32(r31)", "blr"]
+        shape = engine.fingerprint(lines)
+        with (mock.patch.dict(wide.WINDOWS, {shape: 32}), mock.patch.object(engine, "functions", lambda path: [("82415080", lines)])):
+            found = engine.scan(self.dir, {})["wide"]
+        self.assertEqual(found, {"function": "82415080", "record": 0x84B5628C, "shape": 32})
+        source = wide.source(found)
+        self.assertIn("REX_HOOK_RAW(sub_82415080)", source)
+        self.assertIn(f"{0x84B5628C}u + 32u", source)
+        self.assertNotIn("@", source)
+
+    def test_cheats_and_controller_follow(self):
+        place = self.dir / "w"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(0x4156081C, digest=bytes.fromhex(list(known_games.KNOWN)[1])))
+        game = Library(self.dir / "home").add(place)
+        self.assertEqual(game.cod, known_games.WAW_COD)
+        game.set_update({"id": "x", "name": "TU7"})
+        self.assertIsNone(game.cod)
+        self.assertGreater(len(cheats.in_house(game)), 30)             # what to expect after the recompile
+        game.repairs = {"pacing": {"present": "8237A730"}, "events": "820EFC08",
+                        "cod": {"entity": 0x8293A280, "value": 16, "noclip": 0, "points": 8380, "commands": True}}
+        self.assertEqual((game.cod.entity, game.cod.client, game.cod.points), (0x8293A280, 384, 8380))
+        self.assertNotIn("noclip", {s.id for s in cheats.in_house(game)})
+        self.assertIn("weapon", game.supports)
+        source = pad.source(game.cod, "820EFC08")
+        self.assertIn("REX_HOOK_RAW(sub_820EFC08)", source)
+        self.assertIn(f"case 18: LauncherPadEvent({pad.ROLES.index('reload_empty')}, time)", source)
+        self.assertNotIn("@", source)
+        game.repairs["cod"] = {}
+        self.assertEqual((cheats.in_house(game), "weapon" in game.supports), ((), False))
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+
+
+class Pictures(Base):
+    def package(self, *args, picture=PNG) -> bytes:
+        data = bytearray(maker.package(*args))
+        struct.pack_into(">II", data, pictures.SIZES, 0, len(picture))
+        data[pictures.GAME:pictures.GAME + len(picture)] = picture
+        return bytes(data)
+
+    def test_header_of_a_package(self):
+        path = self.dir / "tu"
+        path.write_bytes(self.package([("a", b"1")], 0xB0000, 0x54455354, "Update"))
+        self.assertEqual(pictures.of_package(path), PNG)
+        path.write_bytes(self.package([("a", b"1")], 0xB0000, 0x54455354, "Update", picture=b"no picture, but long enough to look like one" * 3))
+        self.assertEqual(pictures.of_package(path), b"")
+
+    @unittest.skipUnless(TOOLS.rexglue.exists(), "the SDK is not installed")
+    def test_artwork_on_a_disc(self):
+        jpg = b"\xff\xd8\xff" + bytes(5000)
+        art = self.package([("nxebg.jpg", b"\xff\xd8\xff" + bytes(9000)), ("nxeslot.jpg", jpg), ("readme", b"x")], 1, 0x54455354, "Art")
+        disc = self.dir / "Game.iso"
+        disc.write_bytes(maker.gdfx([("default.xex", maker.xex()), ("nxeart", art)]))
+        game = Library(self.dir / "home").add(disc)
+        self.assertIsNone(game.cover())
+        self.assertTrue(pictures.look(game, TOOLS))
+        self.assertEqual((game.cover(), game.art.read_bytes()), (game.art, jpg))
+        (game.folder / "cover.png").write_bytes(PNG)                  # the player's own choice comes first
+        self.assertEqual(game.cover().name, "cover.png")
+
+    def test_a_disc_without_artwork(self):
+        disc = self.dir / "Game.iso"
+        disc.write_bytes(maker.gdfx([("default.xex", maker.xex())]))
+        game = Library(self.dir / "home").add(disc)
+        self.assertFalse(pictures.look(game, TOOLS))
+        game.picture.write_bytes(PNG)                                  # the game itself writes this one
+        self.assertEqual((game.cover(), game.play_env()["XENO360_PICTURE"]), (game.picture, str(game.picture)))
 
 
 class Compatibility(Base):
@@ -867,7 +994,7 @@ class FullRecompile(Base):
         with mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found}):
             Builder(game, TOOLS, lambda s: None).run()
         self.assertTrue(game.ready)
-        self.assertEqual(game.supports, {"pacing"})
+        self.assertEqual(game.supports, {"pacing", "no wide"})
 
     def test_cheats_and_community_patches_compile(self):
         place = self.dir / "cheats"
@@ -876,19 +1003,24 @@ class FullRecompile(Base):
         game = Library(self.dir / "home").add(place)
         real = engine.scan
         found = {"present": "82001040", "interval": 64, "commands": "82001100"}
-        known = known_games.KnownGame("Test", 1, cod=known_games.CodEngine(12, 10, 0x82003200, 8, 12, 16, 20, True))
+        known = known_games.KnownGame("Test", 1, cod=known_games.CodEngine(
+            12, 10, 0x82003200, 8, 12, 16, 20, True, 32, 64, 72, {"dry": 13, "reload": 17, "shot": 28}, (("First", "one"),)))
+        moved = {"entity": 0x82003300, "value": 16, "noclip": 24, "points": 28, "commands": True}
         community.stored(game).write_text(patch_file(
             ("Steps", [("be32", 0x82001104, "0x90610040"), ("be32", 0x82001108, "0xC0AB0060"), ("be32", 0x8200110C, "0x48000011"),
                        ("be8", 0x82003104, 7)]),
             ("Out", [("be32", 0x82001100, "0x4E800020")]), ("Jump", [("be16", 0x82001088, "0x4800")])))
-        with (mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found}),
+        with (mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found, "cod": moved, "events": "82001100"}),
               mock.patch("launcher.project.lookup", lambda source: known),
               mock.patch.object(community, "_index", lambda: {"54455354/1234ABCD": "x"})):
             Builder(game, TOOLS, lambda s: None).run()
             self.assertTrue(game.ready)
             self.assertEqual(game.left_out, {"x_steps": "it calls code of its own"})
             self.assertFalse(game.needs_cheats)
-            self.assertLessEqual({"god", "noclip", "refill", "fov", "x_out", "x_jump"}, set(game.built_switches))
+            self.assertLessEqual({"god", "noclip", "refill", "go_one", "fov", "x_out", "x_jump"}, set(game.built_switches))
+            self.assertIn("kEntity = 2181051136u", (game.project / "src/launcher_cheats.cpp").read_text())
+            self.assertIn("SDL_SendGamepadEffect", (game.project / "src/launcher_pad.cpp").read_text())
+            self.assertIn("weapon", game.supports)
             self.assertIn("launcher_x_82001088(ctx)", next((game.project / "generated/default").glob("*_recomp.0.cpp")).read_text())
             community.stored(game).unlink()
             self.assertTrue(game.needs_cheats)

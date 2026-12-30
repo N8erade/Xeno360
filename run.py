@@ -8,6 +8,9 @@ from launcher.project import portable_home
 if home := portable_home():                    # the installer script asks the environment
     os.environ["XENO360_HOME"] = str(home)
 
+if sys.platform != "win32" and "XENO360_TEST" not in os.environ:
+    sys.exit("Xeno360 is for Windows.")
+
 if len(sys.argv) > 1:
     from launcher.toolchain import command_line
     sys.exit(command_line(sys.argv[1:]))

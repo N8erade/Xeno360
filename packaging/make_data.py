@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from launcher import compat
+from launcher import community, compat
 
 DATA = Path(__file__).resolve().parent.parent / "launcher" / "data"
 
@@ -21,11 +21,11 @@ def patch_index(place: Path) -> dict[str, str]:
     for path in sorted(place.glob("patches/*.patch.toml")):
         head = path.read_text("utf-8-sig").partition("[[patch")[0]
         title = re.search(r'^title_id = "([0-9A-F]{8})"', head, re.M)
-        if not title or re.search(r"\((?:.*[; ,])?TU ?[1-9]", path.name) or re.search(r"\(MP\)| MP\b|\.dll\)|\.exe\)|\.xex\)", path.name):
-            continue                           # another version, or another program on the disc
+        if not title or community.OTHER_PROGRAM.search(path.name):
+            continue
         for media in re.findall(r'"([0-9A-F]{8})"', head[title.end():]):
             if media.strip("0"):
-                index.setdefault(f"{title[1]}/{media}", set()).add(path.name)
+                index.setdefault(community.key(title[1], media, community.update_number(path.name)), set()).add(path.name)
     return {disc: names.pop() for disc, names in index.items() if len(names) == 1}      # two files for one disc is a guess
 
 

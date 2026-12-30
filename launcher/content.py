@@ -157,6 +157,7 @@ def _install_dlc(game, item: Item, tools, temp: Path) -> str:
 
 
 def _install_update(game, item: Item, tools, temp: Path) -> str:
+    from . import pictures                       # which uses this module
     unpacked = temp / "update"
     if item.loose:
         unpacked.mkdir()
@@ -176,6 +177,8 @@ def _install_update(game, item: Item, tools, temp: Path) -> str:
             if inside == entry and not _fits(patched / inside, patch):
                 warning = ("This update names a different edition of the game. If the recompile fails, remove it and use the "
                            f"update for media ID {game.source.media_id or 'of your disc'}.")
+    if not item.loose and not game.picture.exists() and (picture := pictures.of_package(item.path)):
+        pictures.keep(picture, game.picture)
     _replace(unpacked, game.update_folder)
     _replace(patched, game.patched)
     digest = hashlib.sha1((game.patched / (entry + "p")).read_bytes()).hexdigest()

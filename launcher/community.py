@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import subprocess
 import tomllib
 import urllib.parse
 from dataclasses import dataclass, field
@@ -16,10 +17,15 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import net, ppc
+from .content import DELTA_PATCH
 
 PLACE = "https://raw.githubusercontent.com/xenia-canary/game-patches/main/patches/"
 PAGE = "https://github.com/xenia-canary/game-patches"
+LISTING = "https://api.github.com/repos/xenia-canary/game-patches/git/trees/main:patches"
 INDEX = Path(__file__).parent / "data" / "patches.json"        # which file belongs to which disc. See packaging/make_data.py
+UPDATE = re.compile(r"\bTU ?(\d+)\b")
+OTHER_PROGRAM = re.compile(r"\((?:.*[; ,])?MP\)| MP\b|\.dll\)|\.exe\)|\.xex\)")       # multiplayer, and other programs on the disc
+NAME = "# File: "                      # the first line of a stored file
 CHEAT = re.compile(r"god|invinc|invulner|infinite|unlimited|bottomless|health|ammo|money|cheat|unlock (all|every)|max |no damage|"
                    r"one hit|hit kill|stamina|sprint|noclip|no.?clip|debug|never decrease|gold|always", re.I)
 NOT_CHEAT = re.compile(r"rays|resolution|fps|bloom|blur|loop", re.I)
@@ -57,35 +63,115 @@ def _index() -> dict:
     return json.loads(INDEX.read_text("utf-8"))
 
 
+def update_number(name: str) -> int:
+    """The title update a file was made for. 0 is the game as it is on the disc."""
+    found = UPDATE.search(name)
+    return int(found[1]) if found else 0
+
+
+def _installed(game) -> int:
+    """The number of the game's title update. -1 when it cannot be told."""
+    if not game.update:
+        return 0
+    try:
+        with (game.patched / (game.source.entry + "p")).open("rb") as f:
+            count = struct.unpack(">I", f.read(0x18)[0x14:])[0]
+            table = dict(struct.iter_unpack(">II", f.read(8 * min(count, 512))))
+            f.seek(table[DELTA_PATCH] + 4)
+            return struct.unpack(">I", f.read(4))[0] >> 8 & 0xFFFF or -1            # the version it turns the game into
+    except (OSError, KeyError, struct.error):
+        return -1
+
+
+def key(title: str, media: str, number=0) -> str:
+    return f"{title}/{media}".upper() + (f"/{number}" if number else "")
+
+
 def file_for(game) -> str:
-    """The patch file made for exactly this disc. A title update changes the addresses, so there is none for those."""
-    if game.update or not game.source.media_id.strip("0"):
+    """The patch file that is known to be made for exactly this disc and title update, which moves the addresses."""
+    if not game.source.media_id.strip("0"):
         return ""
-    return _index().get(f"{game.source.title_id}/{game.source.media_id}".upper(), "")
+    return _index().get(key(game.source.title_id, game.source.media_id, _installed(game)), "")
+
+
+def belongs(name: str, text: str, game) -> str:
+    """Why a file is not for this game, or nothing. A patch in the wrong place would crash it."""
+    head = text.partition("[[patch")[0]
+    title = re.search(r'^title_id\s*=\s*"([0-9A-F]{8})"', head, re.M | re.I)
+    if not title:
+        return "It is not a patch file of the Xenia emulator."
+    if title[1].upper() != game.source.title_id.upper():
+        return "It is for another game."
+    media = {m.upper() for m in re.findall(r'"([0-9A-Fa-f]{8})"', head[title.end():])}
+    if not media:
+        return "It does not say which edition of the game it is for."
+    if game.source.media_id.upper() not in media:
+        return "It is for another edition of this game."
+    number, installed = update_number(name), _installed(game)
+    if number != installed:
+        return (f"It is for title update {number}. " if number else "It is for the game without a title update. ") + (
+            "This game has none." if not installed else f"This game has update {installed}." if installed > 0 else "This game has one.")
+    return ""
 
 
 def stored(game) -> Path:
     return game.folder / "community.toml"
 
 
-def fetch(game):
-    name = file_for(game)
-    if not name:
-        raise ValueError("There are no community patches for this disc.")
-    text = net.read(PLACE + urllib.parse.quote(name), 1 << 20).decode("utf-8-sig")
-    found = parse(text)
-    if not found or str(tomllib.loads(text).get("title_id", "")).upper() != game.source.title_id.upper():
-        raise ValueError("The file for this disc has no patches the launcher can read.")
+def _keep(game, name: str, text: str):
     temp = stored(game).with_suffix(".tmp")
-    temp.write_text(text, "utf-8")
+    temp.write_text(f"{NAME}{name}\n{text}", "utf-8")
     temp.replace(stored(game))
 
 
-def patches(game) -> list[CommunityPatch]:
-    if not file_for(game):
-        return []
+def _listed(game) -> list[str]:
+    """The files the database has for this game now, which can be more than when this launcher was made."""
+    found = [item["path"] for item in json.loads(net.read(LISTING)).get("tree", []) if item.get("path", "").endswith(".patch.toml")]
+    title = game.source.title_id.upper()
+    return [name for name in found if name.upper().startswith(title) and not OTHER_PROGRAM.search(name)
+            and update_number(name) == _installed(game)]
+
+
+def fetch(game):
+    """Gets the newest file for this game from the database."""
+    known = file_for(game)
+    names = [known] if known else []
     try:
-        return parse(stored(game).read_text("utf-8"))
+        names += [name for name in _listed(game) if name != known]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        if not known:
+            raise ValueError("The database could not be reached. Check your internet connection and try again.") from None
+    for name in names[:8]:
+        text = net.read(PLACE + urllib.parse.quote(name), 1 << 20).decode("utf-8-sig")
+        if not belongs(name, text, game) and parse(text):
+            _keep(game, name, text)
+            return
+    raise LookupError("The database has nothing for " + ("this disc with the title update you installed." if game.update else "this disc.")
+                      + " New files are added there all the time.")
+
+
+def add(game, path: Path):
+    """Takes a file the player already has."""
+    if path.stat().st_size > 1 << 20:
+        raise ValueError("It is too large for a patch file.")
+    try:
+        text = path.read_text("utf-8-sig")
+        found = parse(text)
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        raise ValueError("It is not a patch file of the Xenia emulator.") from None
+    if why := belongs(path.name, text, game):
+        raise ValueError(why)
+    if not found:
+        raise ValueError("It has no patches the launcher can read.")
+    _keep(game, path.name, text)
+
+
+def patches(game) -> list[CommunityPatch]:
+    try:
+        text = stored(game).read_text("utf-8")
+        first = text.partition("\n")[0]
+        name = first.removeprefix(NAME) if first.startswith(NAME) else ""
+        return [] if belongs(name, text, game) else parse(text)
     except (OSError, tomllib.TOMLDecodeError, ValueError):
         return []
 

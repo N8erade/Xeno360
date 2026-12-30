@@ -25,7 +25,7 @@ class Option:
     default: Any = None
     span: tuple = (0, 1, 0.05)     # slider minimum, maximum, step
     percent: bool = False
-    needs: str = ""                # what the game has to support: "aim", "pacing", or "no pacing"
+    needs: str = ""                # what the game has to support: "aim", "pacing", "no pacing", "wide" or "weapon"
 
     def values(self, value) -> tuple:
         return value if isinstance(value, tuple) else (value,) * len(self.keys)
@@ -53,11 +53,18 @@ OPTIONS: tuple[Option, ...] = (
                ("2560 × 1440", (2560, 1440)), ("3840 × 2160", (3840, 2160))), default=(1280, 720)),
     Option("monitor", "Display", "Monitor", "Which screen the game opens on.",
            ("ui.monitor",), choices=tuple((f"Monitor {i + 1}", i) for i in range(4)), default=0),
+    Option("wide", "Display", "Picture shape",
+           "On an ultrawide screen the game really shows more at the sides. Menus and the screen elements "
+           "keep their proportions. Films and full-screen images are stretched.",
+           ("launcher.picture_shape",), choices=(
+               ("Automatic: the shape of my screen", "auto"), ("16:9, as on the console", "16:9"),
+               ("21:9 (3440 × 1440)", "3440:1440"), ("21:9 (2560 × 1080)", "2560:1080"), ("24:10 (3840 × 1600)", "3840:1600"),
+               ("32:9 (5120 × 1440)", "32:9")), default="auto", needs="wide"),
     Option("video_mode", "Display", "TV mode the game sees",
            "Some games draw more detail or a wider picture when they detect a 1080p TV. Others ignore this or misplace menus.",
            ("ui.video_mode_width", "ui.video_mode_height"), choices=(
                ("720p TV (default)", (1280, 720)), ("1080p TV", (1920, 1080)),
-               ("Ultrawide 21:9 (experimental)", (1720, 720))), default=(1280, 720)),
+               ("Ultrawide 21:9 (experimental)", (1720, 720))), default=(1280, 720), needs="no wide"),
     Option("letterbox", "Display", "Keep aspect ratio", "Adds black bars instead of stretching the picture.",
            ("gpu.xenos.present_letterbox",), kind="toggle", default=True),
 
@@ -115,7 +122,7 @@ OPTIONS: tuple[Option, ...] = (
     Option("async", "Detail", "Compile shaders in the background",
            "Avoids stutter. Objects can appear a moment late the first time you see them.",
            ("gpu.xenos.async_shader_compilation",), kind="toggle", default=True),
-    Option("driver", "Detail", "Graphics API", "Automatic uses Direct3D 12 on Windows and Vulkan on Linux.",
+    Option("driver", "Detail", "Graphics API", "Automatic uses Direct3D 12.",
            ("gpu.driver",), choices=(
                ("Automatic", "any"), ("Direct3D 12", "d3d12"), ("Vulkan", "vulkan")), default="any"),
 
@@ -152,6 +159,17 @@ OPTIONS: tuple[Option, ...] = (
            ("ui.bind.menu",), choices=tuple((f"F{n}", f"F{n}") for n in (1, 2, 5, 6, 8, 9, 10, 11)), default="F1"),
     Option("rumble", "Controls", "Controller vibration", "",
            ("hid.vibration",), kind="toggle", default=True),
+    Option("pad_speaker", "Controls", "PS5 controller: sounds from its speaker",
+           "An empty weapon, the steps of a reload, and a grenade in your hand. Windows can only reach the speaker with the "
+           "controller on its USB cable.", ("launcher.pad_speaker",), kind="toggle", default=True, needs="weapon"),
+    Option("pad_volume", "Controls", "PS5 controller: speaker volume", "", ("launcher.pad_volume",), kind="slider", default=0.8,
+           span=(0.0, 1.0, 0.05), percent=True, needs="weapon"),
+    Option("pad_triggers", "Controls", "PS5 controller: triggers push back",
+           "Fire has a pressure point that goes away when the weapon is empty. Aim is slightly heavier. Works with Bluetooth too.",
+           ("launcher.pad_triggers",), kind="toggle", default=True, needs="weapon"),
+    Option("pad_light", "Controls", "PS5 controller: light shows your health",
+           "Green, then yellow, then a red pulse. It also flashes with a grenade in your hand. Works with Bluetooth too.",
+           ("launcher.pad_light",), kind="toggle", default=True, needs="weapon"),
     Option("deadzone", "Controls", "Stick dead zone", "Raise this if the camera drifts by itself.",
            ("hid.left_stick_deadzone", "hid.right_stick_deadzone"), kind="slider", default=0.0,
            span=(0.0, 0.5, 0.01), percent=True),

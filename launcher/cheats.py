@@ -37,9 +37,10 @@ class Variable:
     kind: str                          # bool, int, float
     value: float = 1.0                 # for a toggle
     times: bool = False                # a slider that multiplies the game's own value
+    either: bool = False               # one of several ways to do the same: the game has at least one of them
 
 
-CHEATS, WORLD, CAMERA = "Cheats", "The world", "Camera"
+CHEATS, WORLD, CAMERA, LEVELS = "Cheats", "The world", "Camera", "Go to a level"
 COD_SWITCHES = (
     Switch("god", CHEATS, "God mode", "Nothing hurts you. Falling out of the level still can."),
     Switch("ammo", CHEATS, "Endless ammo", "Firing does not empty the magazine."),
@@ -57,10 +58,14 @@ COD_SWITCHES = (
     Switch("reach", WORLD, "Knife reach", "", "slider", (1.0, 10.0, 0.5), 1.0, "×"),
     Switch("fov", CAMERA, "Field of view", "Shows more to the sides. 65 is the game's own.", "slider", (65.0, 110.0, 1.0), 65.0, "°"),
     Switch("third", CAMERA, "Third person", "Puts the camera behind you. The aim can be off."),
+    Switch("laser", CAMERA, "Laser sight", "Draws a laser from the weapon."),
+    Switch("no_gun", CAMERA, "Hide the weapon", "For screenshots."),
+    Switch("bright", CAMERA, "Full brightness", "No shadows or lighting. Helps in dark levels."),
 )
 COD_VARIABLES = (
     Variable("ammo", ("player_sustainAmmo",), "bool"),
-    Variable("sprint", ("player_sprintUnlimited",), "bool"),
+    Variable("sprint", ("player_sprintUnlimited",), "bool", either=True),
+    Variable("sprint", ("player_sprintTime",), "float", 3600.0, either=True),         # seconds
     Variable("no_fall", ("bg_fallDamageMinHeight",), "float", 99998.0),
     Variable("no_fall", ("bg_fallDamageMaxHeight",), "float", 99999.0),
     Variable("speed", ("timescale", "com_timescale"), "float", times=True),
@@ -69,7 +74,11 @@ COD_VARIABLES = (
     Variable("gravity", ("g_gravity", "bg_gravity"), "float", times=True),
     Variable("reach", ("player_meleeRange",), "float", times=True),
     Variable("fov", ("cg_fov",), "float"),
-    Variable("third", ("cg_thirdPerson",), "bool"),
+    Variable("third", ("cg_thirdPerson",), "bool", either=True),
+    Variable("third", ("cg_thirdPerson",), "int", either=True),
+    Variable("laser", ("cg_laserForceOn",), "bool"),
+    Variable("no_gun", ("cg_drawGun",), "bool", 0.0),
+    Variable("bright", ("r_fullbright",), "bool"),
     Variable("", ("sv_cheats",), "bool"),          # the engine's own permission, needed only while a command runs
 )
 COMMANDS = {"refill": "give ammo", "weapons": "give all"}
@@ -77,13 +86,15 @@ KINDS = {"bool": 0, "float": 1, "int": 5}           # the engine's own numbers f
 
 
 def in_house(game) -> tuple[Switch, ...]:
-    """The launcher's own cheats this game can have. They run once in every frame, so that place must be known."""
-    cod = game.known.cod
-    if not cod or not game.repairs.get("pacing"):
+    """The launcher's own cheats this game can have. They run once in every frame, so that place must be known.
+    Before the first recompile nobody has looked for it, and the list shows what to expect."""
+    cod = game.cod if game.exact or "cod" in game.repairs else game.known.cod
+    if not cod or not game.repairs.get("pacing", True):
         return ()
     missing = {name for name, there in (("god", cod.entity), ("unseen", cod.entity), ("noclip", cod.noclip), ("points", cod.points),
                                         ("refill", cod.commands), ("weapons", cod.commands)) if not there}
-    return tuple(s for s in COD_SWITCHES if s.id not in missing)
+    return tuple(s for s in COD_SWITCHES if s.id not in missing) + (
+        tuple(Switch(f"go_{level}", LEVELS, name, "", "button") for name, level in cod.levels) if cod.commands else ())
 
 
 def of_patches(patches: tuple[Patch, ...]) -> tuple[Switch, ...]:
@@ -104,7 +115,7 @@ def switches(game) -> tuple[Switch, ...]:
 def signature(game) -> str:
     """Changes when a recompile would give the game other switches than it has."""
     parts = [(s.id, s.kind) for s in switches(game)]
-    return hashlib.sha1((json.dumps(parts) + CPP).encode()).hexdigest()[:12] if parts else ""
+    return hashlib.sha1((json.dumps(parts) + CPP + COD).encode()).hexdigest()[:12] if parts else ""
 
 
 def read(text: str) -> dict[str, float]:
@@ -139,12 +150,16 @@ def source(items: tuple[Switch, ...], cod: CodEngine | None, defaults: dict[str,
     if cod and "speed" in place:
         variables = [v for v in COD_VARIABLES if not v.switch or v.switch in place]
         rows = [f"    {{{place.get(v.switch, -1)}, {_quote('|'.join(v.names))}, {KINDS[v.kind]}, {float(v.value)}f, "
-                f"{str(v.times).lower()}}}," for v in variables]
+                f"{str(v.times).lower()}, {str(v.either).lower()}}}," for v in variables]
+        orders = [(place[id_], text, True) for id_, text in COMMANDS.items() if id_ in place] + [
+            (place[f"go_{level}"], f"devmap {level}", False) for _, level in cod.levels if f"go_{level}" in place]
+        orders = [f'    {{{number}, {_quote(text + chr(10))}, {str(asks).lower()}}},' for number, text, asks in orders]
         engine = COD
         for mark, value in (("VARIABLES", "\n".join(rows)), ("VARIABLE_COUNT", len(variables)), ("PERMISSION", len(variables) - 1),
+                            ("ORDERS", "\n".join(orders)), ("ORDER_COUNT", len(orders)),
                             ("VALUE", cod.value), ("TYPE", cod.type), ("ENTITY", cod.entity), ("CLIENT", cod.client), ("FLAGS", cod.flags),
                             ("NOCLIP", cod.noclip), ("POINTS", cod.points),
-                            *((f"IS_{name.upper()}", place.get(name, -1)) for name in ("god", "unseen", "noclip", "points", "refill", "weapons"))):
+                            *((f"IS_{name.upper()}", place.get(name, -1)) for name in ("god", "unseen", "noclip", "points"))):
             engine = engine.replace(f"@{mark}@", str(value))
         text = text.replace("@ENGINE@", engine)
     else:
@@ -358,13 +373,22 @@ struct Variable {
   int type;                                    // the engine's number: 0 yes or no, 1 a fraction, 5 a whole number
   float value;                                 // what a switch sets
   bool times;                                  // a slider multiplies the game's own value
+  bool either;                                 // another one can do the same
+};
+struct Order {                                 // a button that sends a command to the game
+  int cheat;
+  const char* text;
+  bool asks;                                   // the engine allows it only with its own permission
 };
 constexpr int kVariables = @VARIABLE_COUNT@, kPermission = @PERMISSION@;
 constexpr uint32_t kValue = @VALUE@, kType = @TYPE@;
 constexpr uint32_t kEntity = @ENTITY@u, kClient = @CLIENT@, kFlags = @FLAGS@, kNoclip = @NOCLIP@, kPoints = @POINTS@;
-constexpr int kGod = @IS_GOD@, kUnseen = @IS_UNSEEN@, kFly = @IS_NOCLIP@, kRich = @IS_POINTS@, kRefill = @IS_REFILL@, kWeapons = @IS_WEAPONS@;
+constexpr int kGod = @IS_GOD@, kUnseen = @IS_UNSEEN@, kFly = @IS_NOCLIP@, kRich = @IS_POINTS@, kOrders = @ORDER_COUNT@;
 const Variable variables[kVariables] = {
 @VARIABLES@
+};
+const Order orders[kOrders + 1] = {
+@ORDERS@
 };
 #ifndef LAUNCHER_IMAGE_FROM
 #define LAUNCHER_IMAGE_FROM REX_IMAGE_BASE
@@ -445,19 +469,25 @@ void Search(const uint8_t* memory) {
       }
     }
   }
-  std::string missing;
+  std::vector<int> seen(kVariables);
   for (int i = 0; i < kVariables; ++i) {
-    int seen = 0;
     for (size_t n = 0; n < names.size(); ++n) {
       if (names[n].variable == i) {
-        seen += number[n];
+        seen[static_cast<size_t>(i)] += number[n];
         if (number[n] == 1 && places[i] == 0) {                  // two of them means that one is something else, so leave both alone
           places[i] = first_place[n];
         }
       }
     }
-    if (places[i] == 0) {
-      missing += std::string(missing.empty() ? "" : ", ") + variables[i].names + " (" + std::to_string(seen) + ")";
+  }
+  std::string missing;
+  for (int i = 0; i < kVariables; ++i) {
+    bool other = false;                        // the same cheat works in another way
+    for (int j = 0; j < kVariables; ++j) {
+      other = other || (variables[i].either && variables[j].cheat == variables[i].cheat && places[j] != 0);
+    }
+    if (places[i] == 0 && !other) {
+      missing += std::string(missing.empty() ? "" : ", ") + variables[i].names + " (" + std::to_string(seen[static_cast<size_t>(i)]) + ")";
     }
   }
   LauncherNote(missing.empty() ? "Launcher cheats: found everything" : "Launcher cheats: not found: " + missing);
@@ -466,13 +496,20 @@ void Search(const uint8_t* memory) {
 void Settle() {
   for (int i = 0; i < kVariables; ++i) {
     const int cheat = variables[i].cheat;
-    if (cheat >= 0) {
-      cheats[cheat].state = places[i] ? (cheats[cheat].state == -1 ? -1 : 1) : -1;
+    if (cheat < 0) {
+      continue;
     }
+    bool works = variables[i].either ? false : true;
+    for (int j = 0; j < kVariables; ++j) {
+      if (variables[j].cheat == cheat) {
+        works = variables[i].either ? works || places[j] != 0 : works && places[j] != 0;
+      }
+    }
+    cheats[cheat].state = works ? 1 : -1;
   }
-  for (const int button : {kRefill, kWeapons}) {
-    if (button >= 0) {
-      cheats[button].state = places[kPermission] ? 1 : -1;
+  for (int i = 0; i < kOrders; ++i) {
+    if (orders[i].asks) {
+      cheats[orders[i].cheat].state = places[kPermission] ? 1 : -1;
     }
   }
 }
@@ -482,12 +519,15 @@ class Engine {
   void Frame(void* context, uint8_t* memory, LauncherCommand command) {
     ++frames_;
     Player(memory);
+    Buttons(context, memory, command);
     if (!found) {
       bool needed = wanted;
       for (const Variable& variable : variables) {
         needed = needed || On(variable.cheat);
       }
-      needed = needed || On(kRefill) || On(kWeapons);
+      for (int i = 0; i < kOrders; ++i) {
+        needed = needed || (orders[i].asks && On(orders[i].cheat));
+      }
       if (needed && frames_ > 300 && !searching.exchange(true)) {      // the engine makes its variables while it starts
         std::thread([memory] {
           Search(memory);
@@ -502,7 +542,6 @@ class Engine {
         Hold(memory, i, On(variables[i].cheat));
       }
     }
-    Buttons(context, memory, command);
   }
 
  private:
@@ -575,23 +614,26 @@ class Engine {
   }
 
   void Buttons(void* context, uint8_t* memory, LauncherCommand command) {
-    if (!places[kPermission] || !command) {
-      return;
-    }
     if (permission_ > 0 && --permission_ == 0) {
       StoreValue(memory, kPermission, own_[kPermission]);
     }
-    for (const auto& [button, text] : {std::pair{kRefill, "give ammo\n"}, std::pair{kWeapons, "give all\n"}}) {
-      if (!On(button)) {
+    for (int i = 0; i < kOrders && command; ++i) {
+      const Order& order = orders[i];
+      if (!On(order.cheat) || (order.asks && !found)) {
         continue;
       }
-      cheats[button].value = 0.0f;
-      if (permission_ == 0) {
-        own_[kPermission] = LoadValue(memory, kPermission);
+      cheats[order.cheat].value = 0.0f;
+      if (order.asks) {
+        if (!places[kPermission]) {
+          continue;
+        }
+        if (permission_ == 0) {
+          own_[kPermission] = LoadValue(memory, kPermission);
+        }
+        StoreValue(memory, kPermission, 1);
+        permission_ = 120;                     // the game runs the command in one of its next frames
       }
-      StoreValue(memory, kPermission, 1);
-      permission_ = 120;                       // the game runs the command in one of its next frames
-      command(context, memory, text);
+      command(context, memory, order.text);
     }
   }
 
@@ -612,9 +654,9 @@ void LauncherCheatsLaunch(uint8_t* memory) {
       cheats[variable.cheat].state = 0;
     }
   }
-  for (const int button : {kRefill, kWeapons}) {
-    if (button >= 0) {
-      cheats[button].state = 0;
+  for (int i = 0; i < kOrders; ++i) {
+    if (orders[i].asks) {
+      cheats[orders[i].cheat].state = 0;
     }
   }
   ApplyWrites();

@@ -44,7 +44,8 @@ class Check:
 
 
 def supported_machine() -> bool:
-    return sys.platform in ("win32", "linux") and platform.machine().lower() in ("amd64", "x86_64")
+    """Xeno360 is for Windows. The code can still run on Linux, only for the automatic tests, which set XENO360_TEST."""
+    return (WINDOWS or "XENO360_TEST" in os.environ) and platform.machine().lower() in ("amd64", "x86_64")
 
 
 def _output(args, env=None) -> str:
@@ -210,8 +211,6 @@ def installer_command(launcher_root: Path) -> list[str] | None:
                    "-File", str(launcher_root / "installers" / "windows.ps1"), "-FromLauncher", "-Quiet"]
         bundled = launcher_root / "python" / "python.exe"
         return command + (["-Python", str(bundled)] if bundled.exists() else [])
-    if shutil.which("pkexec") and shutil.which("apt-get"):
-        return ["pkexec", "sh", str(launcher_root / "install-linux.sh"), "--system-only"]
     return None
 
 
