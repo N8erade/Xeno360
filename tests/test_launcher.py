@@ -1,0 +1,704 @@
+"""python -m unittest discover tests
+
+The full recompile tests run only when the SDK and compilers are installed.
+"""
+import hashlib
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent), str(HERE)]
+
+import make_test_xex as maker
+from unittest import mock
+
+from launcher import VERSION, content, engine, gamefiles, known_games, move, pacing, repairs, settings, shaders, toolchain, update
+from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
+from launcher.toolchain import Cancelled, Toolchain
+
+TOOLS = Toolchain(default_home())
+READY = toolchain.supported_machine() and all(c.ok for c in TOOLS.checks())
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name).resolve()
+
+
+class GameFiles(Base):
+    def test_folder_xex_and_nested(self):
+        inner = self.dir / "My Game" / "disc"
+        inner.mkdir(parents=True)
+        (inner / "Default.XEX").write_bytes(maker.xex(0x12345678))
+        (inner / "native.dll").write_bytes(b"MZ not a console module")
+        (inner / "Engine.dll").write_bytes(maker.xex(dll=True))
+        for path in (inner, self.dir / "My Game", inner / "Default.XEX"):
+            source = gamefiles.identify(path)
+            self.assertEqual((source.root, source.entry, source.title_id, source.modules),
+                             (inner, "Default.XEX", "12345678", ["Engine.dll"]))
+
+    def test_disc_image(self):
+        iso = self.dir / "a.iso"
+        iso.write_bytes(maker.gdfx([("Engine.dll", maker.xex(dll=True)), ("default.xex", maker.xex(0xABCD0001))]))
+        source = gamefiles.identify(iso)
+        self.assertEqual((source.kind, source.title_id, source.modules), ("disc", "ABCD0001", ["Engine.dll"]))
+
+    def test_rejects_other_files(self):
+        (self.dir / "x.iso").write_bytes(b"\0" * 100000)
+        for path in (self.dir / "x.iso", self.dir, self.dir / "missing"):
+            with self.assertRaises(gamefiles.GameFileError):
+                gamefiles.identify(path)
+
+
+class Settings(Base):
+    def test_every_option_round_trips_and_other_keys_survive(self):
+        path = self.dir / "settings.toml"
+        path.write_text('[ui.bind]\nconsole = "F9"\n[hid]\nkeybind_a = "J"\n')
+        s = settings.SettingsFile(path)
+        for o in settings.OPTIONS:
+            for value in [v for _, v in o.choices] or [o.default]:
+                s.set(o.id, value)
+                self.assertEqual(settings.SettingsFile(path).get(o.id), value, o.id)
+        data = tomllib.loads(path.read_text())
+        self.assertEqual((data["ui"]["bind"]["console"], data["hid"]["keybind_a"]), ("F9", "J"))
+        self.assertEqual(data["hid"]["keybind_right_trigger"], "LMB")
+
+    def test_keys(self):
+        s = settings.SettingsFile(self.dir / "s.toml")
+        s.bind("keybind_x", "Space")
+        again = settings.SettingsFile(s.path)
+        self.assertEqual((again.keys("keybind_x"), again.keys("keybind_a")), (["Space"], ["Return"]))
+        s.reset_keys()
+        self.assertEqual(settings.SettingsFile(s.path).keys("keybind_x"), ["R", "F"])
+
+    def test_presets(self):
+        s = settings.SettingsFile(self.dir / "s.toml")
+        for name in settings.PRESETS:
+            s.apply_preset(name)
+            self.assertEqual(s.preset(), name)
+        s.set("aa", "fxaa")
+        self.assertEqual(s.preset(), "Custom")
+
+
+class KnownGames(Base):
+    def test_digest_is_read_and_settings_apply(self):
+        digest = bytes.fromhex(next(iter(known_games.KNOWN)))
+        iso = self.dir / "mw3.iso"
+        iso.write_bytes(maker.gdfx([("default.xex", maker.xex(0x415608CB, digest=digest))]))
+        game = Library(self.dir / "home").add(iso)
+        self.assertEqual(game.known.settings, {"memory": 0})
+        s = game.settings
+        self.assertEqual(s.get("memory"), 0)
+        s.save()
+        self.assertEqual(tomllib.loads(s.path.read_text())["runtime"]["title_memory_mb"], 0)
+        s.set("memory", 480)
+        self.assertEqual(game.settings.get("memory"), 480)      # the player's own choice wins
+
+    def test_gears3_is_recognized_only_as_that_disc(self):
+        for version, known in ((11, True), (12, False)):
+            place = self.dir / str(version)
+            place.mkdir()
+            (place / "default.xex").write_bytes(maker.xex(0x4D5308AB, media=0x58122AD6, version=version))
+            game = Library(self.dir / f"home{version}").add(place)
+            self.assertEqual(game.source.version, f"0.0.0.{version}")
+            self.assertEqual(bool(game.known.patches), known)
+
+    def test_function_found_while_playing(self):
+        (self.dir / "default.xex").write_bytes(maker.xex())
+        game = Library(self.dir / "home").add(self.dir)
+        generated = game.project / "generated/default"
+        generated.mkdir(parents=True)
+        (generated / f"{game.id}_pch.h").write_text("#define REX_CODE_BASE 0x82001000ull\n#define REX_CODE_SIZE 0x200ull\n")
+        (game.folder / "logs").mkdir()
+        log = game.folder / "logs" / "a.log"
+        text = "C cpu Call to invalid or unregistered function at guest address 0x{}\n"
+        log.write_text(text.format("82001010"))
+        self.assertIn("added it", game.learn_from_crash())
+        self.assertTrue(game.learned)
+        self.assertEqual(game.fixes["default"], {"0x82001010": "run"})
+        self.assertIn("not a function", game.learn_from_crash())      # the same one again
+        log.write_text(text.format("00000000"))
+        self.assertIn("not a function", game.learn_from_crash())
+
+    def test_other_builds_get_nothing(self):
+        (self.dir / "default.xex").write_bytes(maker.xex(0x415608CC, digest=b"x" * 20))
+        self.assertIs(Library(self.dir / "home").add(self.dir).known, known_games.NONE)
+
+    def test_library_from_an_earlier_version(self):
+        digest = bytes.fromhex(next(iter(known_games.KNOWN)))
+        (self.dir / "default.xex").write_bytes(maker.xex(digest=digest))
+        game = Library(self.dir / "home").add(self.dir)
+        path = game.folder / "game.json"
+        data = json.loads(path.read_text())
+        for key in ("digest", "media_id", "version"):
+            del data["source"][key]
+        del data["built_fixes"], data["learned"], data["options"]
+        data["built"] = 1.0
+        path.write_text(json.dumps(data))
+        again = Library(self.dir / "home").games[0]
+        self.assertTrue(again.known.version and again.outdated and not again.ready)
+
+    def test_running_copy_blocks_a_recompile(self):
+        (self.dir / "default.xex").write_bytes(maker.xex())
+        game = Library(self.dir / "home").add(self.dir)
+        self.assertFalse(game.locked)
+        with mock.patch.object(type(game), "locked", True), self.assertRaisesRegex(BuildError, "still running"):
+            Builder(game, TOOLS, lambda s: None).run()
+
+    def test_closing_itself_is_explained(self):
+        (self.dir / "default.xex").write_bytes(maker.xex())
+        game = Library(self.dir / "home").add(self.dir)
+        (game.folder / "logs").mkdir()
+        (game.folder / "logs" / "a.log").write_text("W system BaseHeap::AllocFixed over the title memory budget\n")
+        self.assertIn("removed the limit", game.crash_reason())
+        self.assertEqual(game.settings.get("memory"), 0)
+        self.assertEqual(game.crash_reason(), "")               # already removed, so something else is wrong
+
+
+class Content(Base):
+    def setUp(self):
+        super().setUp()
+        (self.dir / "default.xex").write_bytes(maker.xex(0x4156081C, digest=bytes.fromhex(list(known_games.KNOWN)[1])))
+        self.game = Library(self.dir / "home").add(self.dir)
+        self.box = self.dir / "usb"
+        self.box.mkdir()
+
+    def write(self, name, *args, **kwargs):
+        path = self.box / name
+        path.write_bytes(maker.package(*args, **kwargs))
+        return path
+
+    def test_files_are_told_apart(self):
+        dlc = self.write("A" * 42, [("a.bin", b"1")], 2, 0x4156081C, "Map Pack 1", rights=5)
+        update = self.write("tu1", [("default.xexp", b"1")], 0xB0000, 0x4156081C, "Update 7", version=7)
+        self.write("save", [("a.bin", b"1")], 1, 0x4156081C, "A save")
+        (self.box / "notes.txt").write_text("hello")
+        found = {i.path.name: i for i in content.find([self.box])}
+        self.assertEqual(sorted(found), sorted([dlc.name, "tu1"]))
+        self.assertEqual((found[dlc.name].kind, found[dlc.name].name, found[dlc.name].license), ("dlc", "Map Pack 1", 5))
+        self.assertEqual((found["tu1"].kind, found["tu1"].version, found["tu1"].title_id), ("update", "0.0.0.7", "4156081C"))
+        for path in (dlc, update):
+            with self.assertRaisesRegex(gamefiles.GameFileError, "Updates and DLC"):
+                gamefiles.identify(path)
+        with self.assertRaisesRegex(gamefiles.GameFileError, "another game"):
+            content.install(self.game, content.read(self.write("x", [("a", b"1")], 2, 0x12345678, "Other")), TOOLS)
+
+    def test_loose_patch_and_undo(self):
+        self.assertTrue(self.game.known.parts and self.game.known.version == 6)
+        self.game.repairs, self.game.fixes = {"jumps": ["82000000"]}, {"default": {"0x82000000": "bl"}}
+        patch = self.box / "default.xexp"
+        patch.write_bytes(maker.xexp((self.dir / "default.xex").read_bytes(), 9))
+        self.assertEqual(content.install(self.game, content.read(patch), TOOLS), "")
+        self.assertEqual((self.game.repairs, self.game.fixes, self.game.update["version"]), ({}, {}, "0.0.0.9"))
+        self.assertEqual(self.game.known.version, 4)              # fixes for the disc's exact code no longer apply
+        self.assertTrue(self.game.known.patches)                  # but the ones that can move do
+        self.assertEqual(sorted(p.name for p in self.game.patched.iterdir()), ["default.xex", "default.xexp"])
+        self.assertIn(f"--title.game_vfs_overlay={self.game.patched}", self.game.play_command())
+        self.assertEqual(Library(self.dir / "home").games[0].update, self.game.update)
+        content.remove_update(self.game)
+        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (6, False, 6))
+
+    def test_patch_for_another_edition_is_reported(self):
+        patch = self.box / "default.xexp"
+        other = bytearray(maker.xex(0x4156081C))
+        other[int.from_bytes(other[0x10:0x14], "big") + 20] = 1
+        patch.write_bytes(maker.xexp(bytes(other)))
+        self.assertIn("different edition", content.install(self.game, content.read(patch), TOOLS))
+
+    @unittest.skipUnless(TOOLS.rexglue.exists(), "the SDK is not installed")
+    def test_dlc_is_unpacked_where_the_game_looks(self):
+        data = bytes(range(256)) * 40
+        path = self.write("Zombies & Maps", [("maps.ff", data), ("info.txt", b"x")], 2, 0x4156081C, "Map Pack 1", rights=1)
+        content.install(self.game, content.read(path), TOOLS)
+        place = self.game.folder / "saves/0000000000000000/4156081C/00000002/Zombies & Maps"
+        self.assertEqual((place / "maps.ff").read_bytes(), data)
+        header = (self.game.folder / "saves/0000000000000000/4156081C/Headers/00000002/Zombies & Maps.header").read_bytes()
+        self.assertEqual((len(header), header[-4:], header[8:18].decode("utf-16-be")), (0x14C, b"\1\0\0\0", "Map P"))
+        self.assertEqual(content.installed_dlc(self.game), [("Zombies & Maps", "Map Pack 1")])
+        content.remove_dlc(self.game, "Zombies & Maps")
+        self.assertEqual(content.installed_dlc(self.game), [])
+        with self.assertRaises(ValueError):
+            content.remove_dlc(self.game, "..")
+
+
+class Pacing(Base):
+    SIMULATION = """#include <cstdio>
+#include <cstdlib>
+%s
+// Shows frames that take `need` ms on a 165 Hz screen, one at each refresh, and prints the rate it settles on.
+int main(int, char** v) {
+  Governor g; g.Configure(165, std::atoi(v[1]), std::atof(v[2]));
+  const double need = std::atof(v[3]) / 1000; double t = 0, beat = 0; int late = 0, frames = 0;
+  while (t < 60) {
+    const double p = 1 / g.Rate(); double shown = std::max(t + need, beat + p);
+    if (!std::atoi(v[1])) shown = std::ceil(shown * 165 - 1e-6) / 165;
+    beat = shown; if (t > 5) { late += shown - t > p * 1.3; ++frames; }
+    g.Frame(shown - t); t = shown;
+  }
+  std::printf("%%.1f %%d", g.Rate(), late * 100 / frames);
+}
+"""
+
+    @unittest.skipUnless(TOOLS.clang(), "Clang is not installed")
+    def test_settles_on_a_rate_the_pc_can_hold(self):
+        source, program = self.dir / "g.cpp", self.dir / "g.exe"
+        source.write_text(self.SIMULATION % pacing.GOVERNOR)
+        subprocess.run([TOOLS.clang(), "-std=c++23", "-O2", source, "-o", program], check=True, env=TOOLS.env())
+        for adaptive, cap, need, rate in ((0, 0, 4, 165.0), (0, 0, 7, 82.5), (0, 0, 14, 55.0), (1, 0, 4, 157.4), (1, 0, 9.5, 100.0),
+                                          (0, 60, 4, 55.0), (1, 60, 4, 60.0)):
+            out = subprocess.run([program, str(adaptive), str(cap), str(need)], capture_output=True, text=True, check=True).stdout.split()
+            self.assertEqual(float(out[0]), rate, (adaptive, cap, need))
+            self.assertLessEqual(int(out[1]), 5)
+
+
+class Shaders(Base):
+    def test_cache_survives_removing_the_game(self):
+        (self.dir / "default.xex").write_bytes(maker.xex(0x4156081C))
+        library = Library(self.dir / "home")
+        game = library.add(self.dir)
+        old = game.folder / "saves/cache/shaders/shareable"
+        old.mkdir(parents=True)
+        one = struct.pack("<QI", 1, 0x80000002) + bytes(8)
+        (old / "4156081C.xsh").write_bytes(b"XESH\0\0\0\0" + one * 3 + one[:15])        # the last one was cut off
+        self.assertEqual(shaders.count(game), 3)
+        shaders.adopt(game)
+        library.remove(game)
+        game = library.add(self.dir)
+        self.assertEqual(shaders.count(game), 3)
+        self.assertIn(f"--app.cache_root={shaders.place(game)}", game.play_command())
+        shaders.clear(game)
+        self.assertEqual(shaders.count(game), 0)
+
+    def test_moved_game_files(self):
+        first, second = self.dir / "a.iso", self.dir / "b.iso"
+        for path in (first, second):
+            path.write_bytes(maker.gdfx([("default.xex", maker.xex(0x4156081C, digest=b"y" * 20))]))
+        game = Library(self.dir / "home").add(first)
+        game.relocate(second)
+        self.assertEqual(Library(self.dir / "home").games[0].source.root, second)
+        first.write_bytes(maker.gdfx([("default.xex", maker.xex(0x4156081C, digest=b"z" * 20))]))
+        with self.assertRaisesRegex(gamefiles.GameFileError, "different"):
+            game.relocate(first)
+
+
+class Repairs(Base):
+    @staticmethod
+    def function(address, lines, tail=""):
+        return f"DEFINE_REX_FUNC(sub_{address}) {{\n" + "".join(f"\t// {x}\n" for x in lines) + tail + "}\n\n"
+
+    def test_scan(self):
+        null = "\t\t__builtin_trap(); // ERROR - detected jump to null value\n"
+        switch = "\tswitch (ctx.r10.u32) {\n" + f"\tcase 0:\n{null}\tcase 1:\n{null}" + "\tdefault:\n\t\t__builtin_trap(); // Switch case out of range\n\t}\n"
+        partly = "\tswitch (ctx.r10.u32) {\n\tcase 0:\n\t\tgoto loc_1;\n" + f"\tcase 1:\n{null}" + "\t}\n"
+        text = (self.function("82000000", ["mfcr r4", "stfd f14,0(r3)", "stfd f31,136(r3)", "blr "])
+                + self.function("82000100", ["mflr r0", "lfd f14,0(r7)", "lfd f31,136(r7)", "bctr "])
+                + self.function("82000200", ["lwz r3,0(r3)", "mtctr r3", "bctr "], switch)
+                + self.function("82000300", ["mtctr r3", "bctr "], partly))
+        (self.dir / "x_recomp.0.cpp").write_text(text)
+        self.assertEqual(repairs.scan(self.dir), {"jumps": ["82000208"], "functions": [], "setjmp": "82000000", "longjmp": "82000100"})
+
+
+    def test_a_moved_function_is_found_again(self):
+        def body(shift):
+            return ["mflr r12", f"bl 0x{0x8244B03C + shift:x}", "stwu r1,-112(r1)", f"lis r11,{-32180 + shift // 65536}",
+                    f"addi r29,r11,{-9712 + shift % 4096}", "lwz r3,44(r31)", "blr "]
+        print_ = engine.fingerprint(body(0))
+        (self.dir / "x_recomp.0.cpp").write_text(self.function("82500100", body(0x31234)) + self.function("82500200", ["blr "]))
+        self.assertEqual(engine.scan(self.dir, {"82396FB0": print_})["shapes"], {"82396FB0": "82500100"})
+        (self.dir / "x_recomp.1.cpp").write_text(self.function("82600100", body(0x100)))       # two hits are a guess
+        self.assertEqual(engine.scan(self.dir, {"82396FB0": print_})["shapes"], {})
+
+
+class Tools(Base):
+    def test_visual_studio_environment(self):
+        env = toolchain.parse_env("noise=1\r\n===ENV=== \r\nPath=C:\\vs;C:\\w\r\nLIB=C:\\l=x\r\n")
+        self.assertEqual(env, {"PATH": "C:\\vs;C:\\w", "LIB": "C:\\l=x"})
+
+    def test_zip_cannot_escape(self):
+        archive = self.dir / "a.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("../evil", "x")
+        with self.assertRaises(RuntimeError):
+            toolchain.safe_unzip(archive, self.dir / "out")
+
+    def test_slug(self):
+        for name, expected in (("Night Harbor: II!", "night_harbor_ii"), ("007 日本", "g_007"), ("日本", "game")):
+            self.assertEqual(slug(name), expected)
+
+
+class Portable(Base):
+    def old_place(self):
+        """What the version in AppData left: a finished game, shaders and the launcher itself."""
+        old = self.dir / "AppData" / "Recomp"
+        disc = self.dir / "discs" / "game.iso"
+        disc.parent.mkdir()
+        disc.write_bytes(maker.gdfx([("default.xex", maker.xex(0x4156081C))]))
+        game = Library(old).add(disc)
+        (game.folder / "saves").mkdir()
+        (game.folder / "saves" / "save0").write_bytes(b"progress")
+        for inside in ("shader-cache/4156081C/shaders/a.xsh", "app/1.0.0/run.py", "sdk/x", "tools/y", "mine.txt"):
+            (old / inside).parent.mkdir(parents=True, exist_ok=True)
+            (old / inside).write_text("x")
+        return old, game
+
+    def test_everything_moves_together(self):
+        old, game = self.old_place()
+        home = self.dir / "Games" / "Xeno360 Data"
+        self.assertEqual(len(move.leftovers(home, old)), 5)
+        self.assertEqual(move.move(home, old), [])
+        moved = Library(home).games[0]
+        self.assertEqual((moved.id, moved.source), (game.id, game.source))
+        self.assertEqual((moved.folder / "saves/save0").read_bytes(), b"progress")
+        self.assertTrue((home / "shader-cache/4156081C/shaders/a.xsh").exists())
+        self.assertEqual([p.name for p in old.iterdir()], ["mine.txt"])          # not the launcher's, so it stays
+        self.assertEqual(move.leftovers(home, old), [])
+
+    def test_another_drive_and_a_name_that_is_taken(self):
+        old, game = self.old_place()
+        home = self.dir / "Xeno360 Data"
+        taken = home / "shader-cache" / "4156081C"
+        taken.mkdir(parents=True)
+        def other_drive(source, target, rename=os.rename):
+            if str(old) in str(source):
+                raise OSError(18, "another drive")
+            rename(source, target)
+        with mock.patch("os.rename", other_drive):
+            problems = move.move(home, old)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("4156081C stayed", problems[0])
+        self.assertTrue((old / "shader-cache/4156081C/shaders/a.xsh").exists())
+        self.assertEqual((Library(home).games[0].folder / "saves/save0").read_bytes(), b"progress")
+        self.assertFalse((old / "games").exists())
+
+    def test_a_failed_copy_loses_nothing(self):
+        old, game = self.old_place()
+        with mock.patch("os.rename", side_effect=OSError(18, "another drive")), \
+                mock.patch("launcher.move._size", side_effect=lambda p: 1 if p.name.endswith(".moving") else 2):
+            problems = move.move(self.dir / "Xeno360 Data", old)
+        self.assertTrue(problems)
+        self.assertEqual((game.folder / "saves/save0").read_bytes(), b"progress")
+        self.assertEqual(list((self.dir / "Xeno360 Data/games").iterdir()), [])
+
+    def test_nothing_is_called_old_inside_the_new_place(self):
+        old, _ = self.old_place()
+        self.assertEqual(move.leftovers(old, old), [])
+        self.assertEqual(move.leftovers(old / "Xeno360 Data", old), [])
+
+    def test_disc_image_beside_the_launcher_moves_along(self):
+        first = self.dir / "first"
+        (first / "discs").mkdir(parents=True)
+        (first / "discs/game.iso").write_bytes(maker.gdfx([("default.xex", maker.xex())]))
+        Library(first / "Xeno360 Data").add(first / "discs/game.iso")
+        second = self.dir / "second"
+        first.rename(second)
+        self.assertEqual(Library(second / "Xeno360 Data").games[0].source.root, second / "discs/game.iso")
+
+    def test_build_folder_from_another_place(self):
+        (self.dir / "default.xex").write_bytes(maker.xex())
+        game = Library(self.dir / "home").add(self.dir)
+        build = game.program.parent.parent
+        (build / "CMakeFiles").mkdir(parents=True)
+        game.program.parent.mkdir()
+        game.program.write_text("the finished game")
+        cache = build / "CMakeCache.txt"
+        for project, kept in ((game.project, True), ("/somewhere/else", False)):
+            cache.write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={project}\nCMAKE_CXX_COMPILER:UNINITIALIZED=/usr/bin/clang++\n")
+            game.forget_old_build(Path("/usr/bin/clang++"))
+            self.assertEqual((cache.exists(), (build / "CMakeFiles").exists()), (kept, kept))
+        self.assertTrue(game.program.exists())
+
+    def test_finds_its_data_beside_the_exe(self):
+        app = self.dir / "Xeno360 Data" / "app" / "1.0"
+        with mock.patch("launcher.project.__file__", str(app / "launcher" / "project.py")):
+            self.assertIsNone(portable_home())
+            app.mkdir(parents=True)
+            (app / "portable").write_text("")
+            self.assertEqual(portable_home(), self.dir / "Xeno360 Data")
+
+
+class SetupPage(Base):
+    def test_installer_progress_and_failure(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from launcher import app
+        script = self.dir / "fake.py"
+        script.write_text("import sys\nprint('Checking')\nprint('@@step 1 of 2: Clang')\nprint('@@step 2 of 2: CMake')\n"
+                          "if len(sys.argv) > 1: print('@@failed CMake'); sys.exit(1)\n")
+        qt = app.make_app()
+        window = app.Window(Library(self.dir), toolchain.Toolchain(self.dir))
+        self.assertEqual(window.run_windows_installer([sys.executable, str(script)], self.dir), "")
+        self.assertIn("Not finished: CMake", window.run_windows_installer([sys.executable, str(script), "x"], self.dir))
+        self.assertIn("@@step 2 of 2", (self.dir / "setup.log").read_text())
+        window.close()
+        qt.processEvents()
+
+
+class Update(Base):
+    """Against a small server on this PC, in place of GitHub."""
+    def setUp(self):
+        super().setUp()
+        import http.server
+        self.new = b"MZ" + os.urandom(700_000)
+        self.answer = {"tag_name": "v99.10.0", "assets": [
+            {"name": update.FILE, "size": len(self.new), "digest": "sha256:" + hashlib.sha256(self.new).hexdigest()}]}
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(test.answer).encode() if self.path == "/latest" else test.new
+                self.send_response(200 if test.answer else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        root = f"http://127.0.0.1:{server.server_port}/"
+        self.answer["assets"][0]["browser_download_url"] = root + "get/v99.10.0/" + update.FILE
+        self.exe = self.dir / "Xeno360.exe"
+        self.exe.write_bytes(b"old")
+        for change in (mock.patch.object(update, "LATEST", root + "latest"), mock.patch.object(update, "DOWNLOADS", root + "get/"),
+                       mock.patch.dict(os.environ, {update.EXE: str(self.exe)})):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def window(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from launcher import app
+        self.qt = app.make_app()
+        window = app.Window(Library(self.dir / "Data"), Toolchain(self.dir / "Data"))
+        self.addCleanup(window.close)
+        return window
+
+    def wait(self, window, state):
+        end = time.time() + 20
+        while window.update_state != state and time.time() < end:
+            self.qt.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(window.update_state, state, window.update_note.text())
+
+    def test_versions(self):
+        release = update.Release("1.10.0", "", 1, "")
+        self.assertTrue(update.newer(release, "1.9.2"))
+        for same_or_later in ("1.10.0", "1.10", "1.10.1", "2.0"):
+            self.assertFalse(update.newer(release, same_or_later))
+        self.assertFalse(update.newer(update.Release("nightly", "", 1, ""), "1.0"))
+        self.assertFalse(update.newer(None))
+
+    def test_only_a_checked_file_of_this_project(self):
+        self.assertEqual(update.latest().version, "99.10.0")
+        asset = self.answer["assets"][0]
+        for key, value in (("browser_download_url", "https://example.com/Xeno360.exe"), ("digest", None), ("name", "Other.exe")):
+            with mock.patch.dict(asset, {key: value}):
+                self.assertIsNone(update.latest())
+        with mock.patch.dict(self.answer, prerelease=True):
+            self.assertIsNone(update.latest())
+        with mock.patch.dict(self.answer, clear=True):                 # nothing released yet
+            self.assertIsNone(update.latest())
+
+    def test_updates_by_itself(self):
+        window = self.window()
+        window.check_update()
+        self.wait(window, "ready")
+        self.assertEqual(self.exe.read_bytes(), self.new)
+        self.assertFalse((self.dir / "Data" / "update").exists())
+        self.assertFalse(window.banner.isHidden())
+        window.building = "some_game"                                  # never cut a recompile off
+        with mock.patch("launcher.app.subprocess.Popen") as opened:
+            window.update_action()
+            opened.assert_not_called()
+            window.building = ""
+            window.update_action()
+            opened.assert_called_once()
+
+    def test_asks_when_switched_off(self):
+        update.set_automatic(self.dir / "Data", False)
+        window = self.window()
+        window.check_update()
+        self.wait(window, "available")
+        self.assertEqual(self.exe.read_bytes(), b"old")
+        window.update_action()
+        self.wait(window, "ready")
+        self.assertEqual(self.exe.read_bytes(), self.new)
+
+    def test_damaged_download_changes_nothing(self):
+        self.new = self.new[:-1] + b"?"
+        self.answer["assets"][0]["digest"] = "sha256:" + "0" * 64
+        window = self.window()
+        window.check_update()
+        self.wait(window, "failed")
+        self.assertEqual(self.exe.read_bytes(), b"old")
+        self.assertEqual(list((self.dir / "Data" / "update").iterdir()), [])
+
+    def test_nothing_newer_and_no_network(self):
+        window = self.window()
+        self.answer["tag_name"] = "v" + VERSION
+        window.check_update()
+        self.wait(window, "current")
+        with mock.patch.object(update, "LATEST", "http://127.0.0.1:9/"):
+            window.check_update()
+            self.wait(window, "failed")
+        self.assertTrue(window.banner.isHidden())
+
+
+@unittest.skipUnless(READY, "SDK or compilers are not installed")
+class FullRecompile(Base):
+    def make(self, first_call=None, dll=False):
+        game = self.dir / "Game's Folder"
+        game.mkdir()
+        (game / "default.xex").write_bytes(maker.xex(first_call=first_call))
+        if dll:
+            (game / "Engine.dll").write_bytes(maker.xex(base=0x83000000, dll=True))
+        return Library(self.dir / "home").add(game)
+
+    def test_folder_with_dll(self):
+        game = self.make(dll=True)
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertTrue(game.ready)
+        self.assertTrue(Library(self.dir / "home").games[0].ready)
+
+    def test_missed_function_is_repaired(self):
+        game = self.make(first_call=0x48005000)
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertEqual(game.fixes, {"default": {"0x82006010": "b"}})
+        self.assertTrue(game.ready)
+
+    def test_known_fixes_are_built_in(self):
+        game = self.make()
+        Builder(game, TOOLS, lambda s: None).run()               # an earlier build without fixes
+        fixes = known_games.KnownGame(
+            "Test", 7, manifest=("setjmp_address = 0x82001024", "longjmp_address = 0x82001100"),
+            source=known_games.MW3_SOURCE, functions=("82001028",), patches=(
+                known_games.Patch("skip", "", "", True, ((0x82001028, "", 0), (0x8200100C, "r3", 4))),))
+        with mock.patch("launcher.project.lookup", lambda source: fixes):
+            self.assertTrue(game.outdated and not game.ready)
+            Builder(game, TOOLS, lambda s: None).run()
+            self.assertTrue(game.ready)
+        code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
+        self.assertIn("ppc_setjmp", code)
+        self.assertIn("launcher_skip_0", code)
+        self.assertIn("launcher_skip_1(ctx.r3)", code)
+        self.assertTrue(any((game.project / "out").rglob("launcher_fixes.cpp.o*")))
+
+    def test_repairs_are_built_in(self):
+        game = self.make()
+        found = {"jumps": ["8200103C"], "setjmp": "82001024", "longjmp": "82001100"}
+        log = []
+        with mock.patch("launcher.repairs.scan", lambda path: {**found}):
+            Builder(game, TOOLS, log.append).run()
+        self.assertTrue(game.ready)
+        self.assertEqual(sum(" codegen " in line and line.startswith(">") for line in log), 2)
+        code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
+        self.assertIn("launcher_jump_8200103C(ctx)", code)
+        self.assertIn("ppc_setjmp", code)
+
+    def test_table_of_functions_is_not_a_switch(self):
+        place = self.dir / "table"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(table=True))
+        game = Library(self.dir / "home").add(place)
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertTrue(game.ready)
+        self.assertEqual((game.repairs["jumps"], game.repairs["functions"]), (["82001038"], ["8200103C"]))
+        code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
+        self.assertIn("launcher_jump_82001038(ctx)", code)
+        self.assertIn("DEFINE_REX_FUNC(sub_8200103C)", code)
+        Builder(game, TOOLS, lambda s: None).run()                # and it stays repaired
+        self.assertEqual(game.repairs["jumps"], ["82001038"])
+
+    def test_world_at_war_audio_wrapper_compiles(self):
+        place = self.dir / "audio"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(processor=True))
+        game = Library(self.dir / "home").add(place)
+        fixes = known_games.KnownGame("Test", 1, source=known_games.WAW_SOURCE.replace("82396FB0", "82001024"))
+        with mock.patch("launcher.project.lookup", lambda source: fixes):
+            Builder(game, TOOLS, lambda s: None).run()
+            self.assertTrue(game.ready)
+
+    def test_zombies_switches_compile(self):
+        place = self.dir / "zombies"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(command=b"splitscreencontrols\n"))
+        game = Library(self.dir / "home").add(place)
+        source = "#include <rex/ppc/hook.h>\n" + known_games.WAW_ZOMBIES_SOURCE.replace("82238978", "82001024")
+        fixes = known_games.KnownGame("Test", 1, source=source, patches=known_games.WAW_PATCHES)
+        with mock.patch("launcher.project.lookup", lambda source: fixes):
+            Builder(game, TOOLS, lambda s: None).run()
+            self.assertTrue(game.ready)
+            self.assertEqual((game.play_env()["RECOMP_PATCH_UNLOCK_ZOMBIES"], game.play_env()["RECOMP_PATCH_START_ZOMBIES"]),
+                             ("1", "0"))
+
+    def test_title_update_is_recompiled(self):
+        for kind in ("folder", "disc"):
+            with self.subTest(kind):
+                place = self.dir / kind
+                place.mkdir()
+                base = maker.xex()
+                source = place / "default.xex" if kind == "folder" else place / "game.iso"
+                source.write_bytes(base if kind == "folder" else maker.gdfx([("default.xex", base)]))
+                game = Library(self.dir / f"home_{kind}").add(source)
+                package = self.dir / f"tu_{kind}"
+                package.write_bytes(maker.package([("default.xexp", maker.xexp(base)), ("patch.ff", b"new")], 0xB0000, 0x54455354, "Update 1"))
+                content.install(game, content.read(package), TOOLS)
+                Builder(game, TOOLS, lambda s: None).run()
+                self.assertTrue(game.ready)
+                code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
+                self.assertEqual((code.count("// add r4,r4,r3"), code.count("// addi r3,r3,-1")), (2, 0))
+                self.assertEqual((game.update_folder / "patch.ff").read_bytes(), b"new")
+                content.remove_update(game)
+                self.assertTrue(game.outdated)
+
+    def test_mouse_turns_the_view(self):
+        place = self.dir / "view"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(view=True))
+        game = Library(self.dir / "home").add(place)
+        self.assertTrue(game.settings.get("mouse_mode"))
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertTrue(game.ready and game.native_mouse)
+        self.assertEqual(game.repairs["aim"], {"address": "82001040", "zoom": 96, "client": 40, "state": "82003100", "stride": 512})
+        self.assertFalse(game.settings.get("mouse_mode"))
+        self.assertIn("LauncherAddMenu(GetUI())", (game.project / "src/main.cpp").read_text())
+
+    def test_pacing_compiles(self):
+        place = self.dir / "paced"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(view=True))
+        game = Library(self.dir / "home").add(place)
+        real = engine.scan
+        found = {"present": "82001040", "interval": 64, "commands": "82001100"}
+        with mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found}):
+            Builder(game, TOOLS, lambda s: None).run()
+        self.assertTrue(game.ready)
+        self.assertEqual(game.supports, {"pacing"})
+
+    def test_cancel_then_resume(self):
+        game = self.make()
+        builder = Builder(game, TOOLS, lambda s: None, on_progress=lambda d, t: d == 2 and builder.cancel())
+        started = time.monotonic()
+        with self.assertRaises(Cancelled):
+            builder.run()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertFalse(game.ready)
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertTrue(game.ready)
+
+
+if __name__ == "__main__":
+    unittest.main()
