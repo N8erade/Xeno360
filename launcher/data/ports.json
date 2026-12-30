@@ -1,0 +1,1162 @@
+[
+ {
+  "name": "Army of Two",
+  "stage": "Working",
+  "project": "ArmyOfTwoRecompilation",
+  "url": "https://github.com/OpenPortroid/ArmyOfTwoRecompilation",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Bodycount",
+  "stage": "Working",
+  "project": "BodycountRecomp",
+  "url": "https://github.com/nikolaygorb/BodycountRecomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Burnout Revenge",
+  "stage": "Working",
+  "project": "Xerenge",
+  "url": "https://github.com/shipa-2/Xerenge",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS",
+   "Android"
+  ]
+ },
+ {
+  "name": "Call of Duty: Modern Warfare 2",
+  "stage": "Working",
+  "project": "MW2 Recompiled",
+  "url": "https://github.com/PaulCombal/mw2-recompiled",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Castlevania: Symphony of the Night (Xbox Live Arcade)",
+  "stage": "Working",
+  "project": "NocturneRecomp",
+  "url": "https://github.com/birabittoh/NocturneRecomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Dead Rising 2: Case West",
+  "stage": "Working",
+  "project": "Dead Rising 2: Case West Native PC Port",
+  "url": "https://github.com/wivi514/Dead_Rising_2_Case_West_Xenon_Recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Dead Rising 2: Case Zero",
+  "stage": "Working",
+  "project": "Case Zero Recomp",
+  "url": "https://github.com/wivi514/Dead_Rising_2_Case_Zero_Xenon_Recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "DoDonPachi SaiDaiOuJou",
+  "stage": "Working",
+  "project": "SDOJ-Recomp",
+  "url": "https://github.com/eandis/SDOJ-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Dragon Ball Z: Budokai 3 HD Collection",
+  "stage": "Working",
+  "project": "DBZ Budokai 3 HD Collection (NovaPowers)",
+  "url": "https://github.com/novapowers0/DBZ-Budokai-3-HD-Collection",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Guitar Hero: Warriors of Rock",
+  "stage": "Working",
+  "project": "GHWoR Ultimate Edition",
+  "url": "https://github.com/ElGuslml/GHWoR-Ultimate-Edition",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Midnight Club: Los Angeles",
+  "stage": "Working",
+  "project": "LARecomp",
+  "url": "https://github.com/mzzvxm/LARecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Rayman 3 HD",
+  "stage": "Working",
+  "project": "Rayman 3 HD Recompiled",
+  "url": "https://github.com/MysteriousAeon/rayman3-hd-recompiled",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Skate 3",
+  "stage": "Working",
+  "project": "Skate 3 Recomp",
+  "url": "https://github.com/mchughalex/skate3recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Sonic Unleashed",
+  "stage": "Working",
+  "project": "Unleashed Recompiled",
+  "url": "https://github.com/hedge-dev/UnleashedRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Spider-Man: Edge of Time",
+  "stage": "Working",
+  "project": "EdgeOfTimeRecompiled",
+  "url": "https://github.com/goliathret/EdgeOfTimeRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "macOS",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Splatterhouse (2010)",
+  "stage": "Working",
+  "project": "Splatterhouse Recompiled",
+  "url": "https://github.com/0c0de/splatterhouse-decomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Tony Hawk's Project 8",
+  "stage": "Working",
+  "project": "Project8Native",
+  "url": "https://github.com/theokyr/Project8Native",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Steam Deck",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Viva Piñata: Trouble in Paradise",
+  "stage": "Working",
+  "project": "ReTiP",
+  "url": "https://github.com/SolarCookies/TiP-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS",
+   "iOS"
+  ]
+ },
+ {
+  "name": "WWE SmackDown vs. Raw 2011",
+  "stage": "Working",
+  "project": "WWE SmackDown vs. Raw 2011 PC Port",
+  "url": "https://github.com/KaikoClanworth1/wwe-svr2011-pc",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Android"
+  ]
+ },
+ {
+  "name": "Banjo-Kazooie: Nuts & Bolts",
+  "stage": "Beta",
+  "project": "reNut",
+  "url": "https://github.com/masterspike52/reNut",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Battlefield 1943",
+  "stage": "Beta",
+  "project": "Battlefield 1943 Reborn",
+  "url": "https://github.com/TekRantGaming/Battlefield-1943-Reborn",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Battlefield 1943",
+  "stage": "Beta",
+  "project": "Battlefield 1943 / Bad Company Recompilation",
+  "url": "https://github.com/papand7/Battlefield-1943-BC-Recompilation",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Call of Duty 3",
+  "stage": "Beta",
+  "project": "CoD3Recomp",
+  "url": "https://github.com/FrankHUN88453/CoD3Recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Call of Duty 3",
+  "stage": "Beta",
+  "project": "Project 1944",
+  "url": "https://github.com/zenit2893-cmyk/project-1944",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Call of Duty 4: Modern Warfare",
+  "stage": "Beta",
+  "project": "COD4 Recompiled",
+  "url": "https://github.com/yassinsolim/cod4-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Call of Duty: Black Ops",
+  "stage": "Beta",
+  "project": "CoDBoRewrite",
+  "url": "https://github.com/GaetanVigner/CoDBoRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Call of Duty: Modern Warfare 2",
+  "stage": "Beta",
+  "project": "MW2 Recompiled (Android)",
+  "url": "https://github.com/yassinsolim/mw2-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Call of Duty: Modern Warfare 3",
+  "stage": "Beta",
+  "project": "MW3 Recompiled",
+  "url": "https://github.com/yassinsolim/mw3-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Condemned 2: Bloodshot",
+  "stage": "Beta",
+  "project": "Condemned2Recomp",
+  "url": "https://github.com/psxrestore/Condemned2Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Crackdown",
+  "stage": "Beta",
+  "project": "CrackdownRewrite",
+  "url": "https://github.com/GaetanVigner/CrackdownRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Crash of the Titans",
+  "stage": "Beta",
+  "project": "crashott-pc",
+  "url": "https://github.com/VitoMiguelF/crashott-pc",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Dante's Inferno",
+  "stage": "Beta",
+  "project": "Hell's Gate",
+  "url": "https://github.com/florinp93/hells-gate-recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Dead or Alive Xtreme 2",
+  "stage": "Beta",
+  "project": "DOAX2 Recomp",
+  "url": "https://github.com/hibikifukui22/Dead-or-Alive-Xtreme-2-Recompilation",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Dragon Ball Z: Burst Limit",
+  "stage": "Beta",
+  "project": "DBZ: Burst Limit Recompiled",
+  "url": "https://github.com/iExplosiveRage/DBZ-Burst-Limit-Recompiled",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Earthworm Jim HD",
+  "stage": "Beta",
+  "project": "Earthworm Jim HD: PC Port",
+  "url": "https://github.com/TekRantGaming/earthworm-jim-hd-recompiled",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "El Chavo Kart",
+  "stage": "Beta",
+  "project": "El Chavo Kart Recompiled",
+  "url": "https://github.com/saulob/el-chavo-kart-recompiled",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Eternal Sonata",
+  "stage": "Beta",
+  "project": "Eternal Sonata Reprise",
+  "url": "https://github.com/birabittoh/EternalSonataReprise",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS",
+   "Android"
+  ]
+ },
+ {
+  "name": "Fable II",
+  "stage": "Beta",
+  "project": "Fable 2 ReXGlue Recompiled",
+  "url": "https://github.com/himdo/Fable-2-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "FIFA Street (2012)",
+  "stage": "Beta",
+  "project": "ReStreet",
+  "url": "https://github.com/samuelit0davila/fifa-street-pc-port",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Forza Horizon",
+  "stage": "Beta",
+  "project": "Forza Horizon 1: ReImagined",
+  "url": "https://github.com/Dyotson/ForzaHorizon1-ReImagined",
+  "rexglue": false,
+  "platforms": [
+   "Linux",
+   "Windows"
+  ]
+ },
+ {
+  "name": "Forza Horizon",
+  "stage": "Beta",
+  "project": "Pinyon Shift",
+  "url": "https://github.com/arcanite24/pinyon-shift",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Forza Motorsport 2",
+  "stage": "Beta",
+  "project": "Forza Motorsport 2 Native (hl360-Forza2)",
+  "url": "https://github.com/0herculabs/hl360-Forza2",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Forza Motorsport 3",
+  "stage": "Beta",
+  "project": "Forza Motorsport 3 Native PC Recompilation (hl360-forza3)",
+  "url": "https://github.com/0herculabs/hl360-forza3",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Forza Motorsport 4",
+  "stage": "Beta",
+  "project": "FM4-Recomp (Alexbeav)",
+  "url": "https://github.com/Alexbeav/fm4-recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Forza Motorsport 4",
+  "stage": "Beta",
+  "project": "FM4 Native PC Recompilation (hl360-forza4)",
+  "url": "https://github.com/0herculabs/hl360-forza4",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Gears of War 2",
+  "stage": "Beta",
+  "project": "gears-of-war-2-pc-port",
+  "url": "https://github.com/santiquiroz/gears-of-war-2-pc-port",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Android"
+  ]
+ },
+ {
+  "name": "Geometry Wars: Retro Evolved 2",
+  "stage": "Beta",
+  "project": "Geometry Wars: Retro Evolved 2 Recompiled",
+  "url": "https://github.com/saulob/geometry-wars-retro-evolved-2-recompiled",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Grand Theft Auto IV",
+  "stage": "Beta",
+  "project": "GTA IV on the Web",
+  "url": "https://github.com/itzzace/gta4-web",
+  "rexglue": false,
+  "platforms": [
+   "Browser"
+  ]
+ },
+ {
+  "name": "Grand Theft Auto IV (Xbox 360 version)",
+  "stage": "Beta",
+  "project": "GTA IV for PS5",
+  "url": "https://github.com/elripalda/gta4-ps5",
+  "rexglue": false,
+  "platforms": [
+   "PS5 (jailbroken)"
+  ]
+ },
+ {
+  "name": "Grand Theft Auto IV (Xbox 360 version)",
+  "stage": "Beta",
+  "project": "reliberty",
+  "url": "https://github.com/azhvibes/reliberty",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Grand Theft Auto IV (Xbox 360 version)",
+  "stage": "Beta",
+  "project": "Theft4",
+  "url": "https://github.com/KoreanSeats1/Theft4",
+  "rexglue": false,
+  "platforms": [
+   "iOS",
+   "iPadOS"
+  ]
+ },
+ {
+  "name": "Guitar Hero: Warriors of Rock",
+  "stage": "Beta",
+  "project": "re-wor",
+  "url": "https://github.com/ronniecloud/re-wor",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "LEGO Dimensions",
+  "stage": "Beta",
+  "project": "Dimensions Recompiled",
+  "url": "https://github.com/NeverCookFirst/DimensionsRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Lost Odyssey",
+  "stage": "Beta",
+  "project": "Lost Odyssey Recomp",
+  "url": "https://github.com/freefrank/LostOdysseyRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS",
+   "Android"
+  ]
+ },
+ {
+  "name": "Metal Gear Rising: Revengeance",
+  "stage": "Beta",
+  "project": "Zandatsu",
+  "url": "https://github.com/dfdx047/Zandatsu",
+  "rexglue": true,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Midnight Club: Los Angeles",
+  "stage": "Beta",
+  "project": "MCLA (mcla-recomp)",
+  "url": "https://github.com/holdmysocks/mcla-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Mirror's Edge",
+  "stage": "Beta",
+  "project": "MirrorsEdgeRewrite",
+  "url": "https://github.com/GaetanVigner/MirrorsEdgeRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Naruto Shippuden: Ultimate Ninja Storm Generations",
+  "stage": "Beta",
+  "project": "Naruto Storm Generations Port Nativo",
+  "url": "https://github.com/Masterllgod/naruto-storm-generations-port-nativo",
+  "rexglue": false,
+  "platforms": [
+   "Android",
+   "Windows"
+  ]
+ },
+ {
+  "name": "Naruto: Rise of a Ninja",
+  "stage": "Beta",
+  "project": "Naruto: Rise of a Ninja Recomp",
+  "url": "https://github.com/jorjbarbosa/naruto-rise-recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Need for Speed: Carbon",
+  "stage": "Beta",
+  "project": "SpeedBreaker: Carbon",
+  "url": "https://github.com/SpeedBreakerProject/speedbreaker-carbon",
+  "rexglue": false,
+  "platforms": [
+   "Linux",
+   "Steam Deck",
+   "macOS",
+   "iOS",
+   "Windows"
+  ]
+ },
+ {
+  "name": "Need for Speed: Most Wanted (2005, Xbox 360)",
+  "stage": "Beta",
+  "project": "NFSMW Recompiled",
+  "url": "https://github.com/madelrandel-blip/NFSMW-Recompiled",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Android"
+  ]
+ },
+ {
+  "name": "Need for Speed: Most Wanted (2005)",
+  "stage": "Beta",
+  "project": "SpeedBreaker",
+  "url": "https://github.com/SpeedBreakerProject/speedbreaker",
+  "rexglue": false,
+  "platforms": [
+   "SteamOS",
+   "Linux",
+   "macOS",
+   "iOS"
+  ]
+ },
+ {
+  "name": "Ninja Gaiden II",
+  "stage": "Beta",
+  "project": "IzunaRecomp",
+  "url": "https://github.com/YaibaKamikaze/IzunaRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Android",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Ninja Gaiden II",
+  "stage": "Beta",
+  "project": "Ninja Gaiden II Recompiled",
+  "url": "https://github.com/gamboozino/ng2recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Ninja Gaiden II",
+  "stage": "Beta",
+  "project": "openNG2",
+  "url": "https://github.com/KamiTK2/openNG2",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Onechanbara Z: Kagura",
+  "stage": "Beta",
+  "project": "OneeChanZ",
+  "url": "https://github.com/d4rksp4rt4n/OneeChanZ",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Peter Jackson's King Kong",
+  "stage": "Beta",
+  "project": "King Kong Recompiled",
+  "url": "https://github.com/TekRantGaming/king-kong-recompiled",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Project Gotham Racing 4",
+  "stage": "Beta",
+  "project": "PGR4-Recomp",
+  "url": "https://github.com/beatrixzy/PGR4-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Project Gotham Racing 4",
+  "stage": "Beta",
+  "project": "PGR4-ReGPU",
+  "url": "https://github.com/zer0ducksgiven/PGR4-ReGPU",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Project Gotham Racing 4",
+  "stage": "Beta",
+  "project": "PGR4 Zen Recomp",
+  "url": "https://github.com/Zen-recomp/Project.Gotham.Racing.4-Zen",
+  "rexglue": false,
+  "platforms": [
+   "macOS"
+  ]
+ },
+ {
+  "name": "Ridge Racer 6",
+  "stage": "Beta",
+  "project": "Ridge Racer 6 Recomp",
+  "url": "https://github.com/Sirhalo23/RidgeRacer6-Recompilation",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skate 2",
+  "stage": "Beta",
+  "project": "Skate 2 PC",
+  "url": "https://github.com/christianortel/skate2-recompile-pc",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Skylanders: Giants",
+  "stage": "Beta",
+  "project": "GiantsRecomp",
+  "url": "https://github.com/tsapZ/GiantsRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skylanders: Imaginators",
+  "stage": "Beta",
+  "project": "ImaginatorsRecomp",
+  "url": "https://github.com/tsapZ/ImaginatorsRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skylanders: Spyro's Adventure",
+  "stage": "Beta",
+  "project": "SSARecomp",
+  "url": "https://github.com/tsapZ/SSARecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skylanders: SuperChargers",
+  "stage": "Beta",
+  "project": "SuperChargersRecomp",
+  "url": "https://github.com/tsapZ/SuperChargersRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skylanders: Swap Force",
+  "stage": "Beta",
+  "project": "SwapForceRecomp",
+  "url": "https://github.com/tsapZ/SwapForceRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Skylanders: Trap Team",
+  "stage": "Beta",
+  "project": "TrapTeamRecomp",
+  "url": "https://github.com/tsapZ/TrapTeamRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Sonic Free Riders",
+  "stage": "Beta",
+  "project": "Free Riders Recompiled",
+  "url": "https://github.com/YuutaTsubasa/Free-Riders-Recompiled",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "Android",
+   "macOS",
+   "iOS"
+  ]
+ },
+ {
+  "name": "SSX",
+  "stage": "Beta",
+  "project": "ssx-recomp",
+  "url": "https://github.com/AmarilloNL/ssx-recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Tekken Tag Tournament 2",
+  "stage": "Beta",
+  "project": "Tekken Tag Tournament 2 PC",
+  "url": "https://github.com/shihabal3amri/tekken-tag-tournament-2-pc",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "The Darkness",
+  "stage": "Beta",
+  "project": "Estacado",
+  "url": "https://github.com/invinceble55-wq/Estacado-The-Darkness-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "The Darkness",
+  "stage": "Beta",
+  "project": "The Darkness Recomp",
+  "url": "https://github.com/portingpete/The-Darkness-Recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "The Simpsons Game",
+  "stage": "Beta",
+  "project": "The Simpsons Game Recompiled",
+  "url": "https://github.com/YesterMester/TheSimpsonsGameRecomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "The Simpsons Game",
+  "stage": "Beta",
+  "project": "TheSimpsonsGameRewrite",
+  "url": "https://github.com/GaetanVigner/TheSimpsonsGameRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Top Spin 4",
+  "stage": "Beta",
+  "project": "Top Spin 4 Recomp",
+  "url": "https://github.com/shaneomac1337/Top-Spin-4-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Steam Deck"
+  ]
+ },
+ {
+  "name": "Trials HD",
+  "stage": "Beta",
+  "project": "Trials: ReVolution Collection",
+  "url": "https://github.com/TekRantGaming/Trials-ReVolution-Collection",
+  "rexglue": false,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "WWE '12",
+  "stage": "Beta",
+  "project": "WWE '12 PC",
+  "url": "https://github.com/iMrBurn/wwe12-pc",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "WWE 2K14",
+  "stage": "Beta",
+  "project": "WWE 2K14 Recomp",
+  "url": "https://github.com/PromethenDev/wwe2k14-recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "WWE SmackDown vs. Raw 2009",
+  "stage": "Beta",
+  "project": "SvR2009Rewrite",
+  "url": "https://github.com/GaetanVigner/SvR2009Rewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Ace Combat 6: Fires of Liberation",
+  "stage": "Early",
+  "project": "AC6Recomp (rapidsamphire)",
+  "url": "https://github.com/rapidsamphire/AC6Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Burnout Paradise",
+  "stage": "Early",
+  "project": "BurnoutParadiseRewrite",
+  "url": "https://github.com/GaetanVigner/BurnoutParadiseRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Call of Duty: Advanced Warfare",
+  "stage": "Early",
+  "project": "AW Recompiled",
+  "url": "https://github.com/yassinsolim/aw-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Crackdown 2",
+  "stage": "Early",
+  "project": "Crackdown2-Recomp",
+  "url": "https://github.com/matty45/Crackdown2-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Crazy Taxi",
+  "stage": "Early",
+  "project": "ctxbla",
+  "url": "https://github.com/sp00nznet/ctxbla",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Fable II",
+  "stage": "Early",
+  "project": "Fable2Recomp",
+  "url": "https://github.com/Fable2Recomp/Fable2Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Final Fantasy XIII",
+  "stage": "Early",
+  "project": "XIII Droid",
+  "url": "https://github.com/Grasho/ffxiii",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Forza Horizon 2",
+  "stage": "Early",
+  "project": "FH2 Recompiled",
+  "url": "https://github.com/Gabrick75/fh2-recompiled",
+  "rexglue": true,
+  "platforms": [
+   "Android",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Gears of War: Judgment",
+  "stage": "Early",
+  "project": "Gears of War: Judgment for PC",
+  "url": "https://github.com/OverkillLabs3/gears-judgement-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Grand Theft Auto IV (Xbox 360 version)",
+  "stage": "Early",
+  "project": "LibertyRecomp",
+  "url": "https://github.com/OZORDI/LibertyRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Mortal Kombat vs. DC Universe",
+  "stage": "Early",
+  "project": "MKVDCU-Recomp",
+  "url": "https://github.com/KawaiiBunga/MKVDCU-Recomp",
+  "rexglue": true,
+  "platforms": [
+   "Windows"
+  ]
+ },
+ {
+  "name": "Naruto Shippuden: Ultimate Ninja Storm 3 Full Burst",
+  "stage": "Early",
+  "project": "Naruto Storm 3 Full Burst Port Nativo",
+  "url": "https://github.com/Masterllgod/naruto-storm-3-full-burst-port-nativo",
+  "rexglue": false,
+  "platforms": [
+   "Android",
+   "Windows"
+  ]
+ },
+ {
+  "name": "Pro Evolution Soccer 2017",
+  "stage": "Early",
+  "project": "PES 2017 Android",
+  "url": "https://github.com/dzakyraf/pes2017-recomp",
+  "rexglue": false,
+  "platforms": [
+   "Android"
+  ]
+ },
+ {
+  "name": "Sonic the Hedgehog (2006)",
+  "stage": "Early",
+  "project": "Marathon Recompiled",
+  "url": "https://github.com/sonicnext-dev/MarathonRecomp",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux",
+   "macOS"
+  ]
+ },
+ {
+  "name": "Split/Second",
+  "stage": "Early",
+  "project": "SplitSecondRewrite",
+  "url": "https://github.com/GaetanVigner/SplitSecondRewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ },
+ {
+  "name": "Test Drive Unlimited",
+  "stage": "Early",
+  "project": "TDURewrite",
+  "url": "https://github.com/GaetanVigner/TDURewrite",
+  "rexglue": false,
+  "platforms": [
+   "Windows",
+   "Linux"
+  ]
+ }
+]

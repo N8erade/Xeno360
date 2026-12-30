@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import ssl
 import subprocess
 import time
 import urllib.error
@@ -13,8 +12,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import VERSION
-from .toolchain import NO_WINDOW, WINDOWS, Cancelled
+from . import VERSION, net
+from .toolchain import NO_WINDOW, Cancelled
 
 REPOSITORY = "N8erade/Xeno360"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -22,7 +21,6 @@ DOWNLOADS = f"https://github.com/{REPOSITORY}/releases/download/"
 PAGE = f"https://github.com/{REPOSITORY}/releases"
 FILE = "Xeno360.exe"
 EXE = "XENO360_EXE"                      # the .exe tells the launcher where it is
-AGENT = {"User-Agent": f"Xeno360/{VERSION}"}
 
 
 class UpdateError(Exception):
@@ -64,27 +62,11 @@ def parse(data: dict) -> Release | None:
 
 def latest() -> Release | None:
     try:
-        with urllib.request.urlopen(urllib.request.Request(LATEST, headers=AGENT), timeout=15) as response:
-            text = response.read(4 << 20)
+        return parse(json.loads(net.read(LATEST)))
     except urllib.error.HTTPError as error:
         if error.code == 404:                      # nothing has been released yet
             return None
         raise
-    except urllib.error.URLError as error:
-        if not _unknown_certificate(error):
-            raise
-        text = subprocess.run([_curl(), "-fsSL", "-m", "30", "-A", AGENT["User-Agent"], LATEST], check=True, capture_output=True,
-                              stdin=subprocess.DEVNULL, creationflags=NO_WINDOW).stdout
-    return parse(json.loads(text))
-
-
-def _unknown_certificate(error: urllib.error.URLError) -> bool:
-    """Windows fetches some root certificates only when its own programs ask. Python cannot, but Windows' curl can."""
-    return WINDOWS and isinstance(error.reason, ssl.SSLCertVerificationError) and Path(_curl()).is_file()
-
-
-def _curl() -> str:
-    return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe")
 
 
 def exe() -> Path | None:
@@ -99,7 +81,7 @@ def download(release: Release, folder: Path, progress=lambda done, total: None, 
     file = folder / (FILE + ".part")
     try:
         try:
-            with urllib.request.urlopen(urllib.request.Request(release.url, headers=AGENT), timeout=60) as response, file.open("wb") as out:
+            with urllib.request.urlopen(urllib.request.Request(release.url, headers=net.AGENT), timeout=60) as response, file.open("wb") as out:
                 done = 0
                 while chunk := response.read(1 << 18):
                     if cancelled():
@@ -110,7 +92,7 @@ def download(release: Release, folder: Path, progress=lambda done, total: None, 
                         break
                     progress(done, release.size)
         except urllib.error.URLError as error:
-            if not _unknown_certificate(error):
+            if not net.unknown_certificate(error):
                 raise
             _download_with_curl(release, file, progress, cancelled)
         with file.open("rb") as done:
@@ -124,7 +106,7 @@ def download(release: Release, folder: Path, progress=lambda done, total: None, 
 
 
 def _download_with_curl(release, file, progress, cancelled):
-    process = subprocess.Popen([_curl(), "-fsSL", "--retry", "2", "-A", AGENT["User-Agent"], "-o", str(file), release.url],
+    process = subprocess.Popen([net.curl(), "-fsSL", "--retry", "2", "-A", net.AGENT["User-Agent"], "-o", str(file), release.url],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
     while process.poll() is None:
         if cancelled():

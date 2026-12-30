@@ -59,6 +59,39 @@ see `packaging/build_windows_exe.py`.
 Then add your disc image, package file or extracted folder, press **Recompile**, and then **Play**. The Setup page
 in the launcher shows what is installed and can install anything missing.
 
+The library shows every game as a card with its next step. **Settings** starts with the choices most people need, and
+**Show every setting** opens the rest. More > Choose a cover picture replaces the drawn cover.
+
+## Compatibility
+
+The Compatibility page lists which games work, best first, from three sources:
+
+- **Played in Xeno360.** Results of this project and of other players. Answer **How does it run?** on a game's page to rate
+  it for yourself. **Share it** opens a filled-in report on this project's issues page. Nothing is sent until you press
+  the button there. Every launcher reads these reports, so the list grows as people test games.
+- **On this PC.** Your own answer always comes first.
+- **PC versions.** Projects that made a PC version of one single game with the same method. Their fixes are usually not in
+  Xeno360, so it is a sign that the game can work, not a promise. They come from
+  [recompiled-games-list](https://github.com/wangxiaoxiang5599/recompiled-games-list) (CC BY 4.0), shortened.
+
+## Cheats
+
+The **Cheats** tab has switches for the selected game, and the F1 menu has the same page, where they work at once. A game
+that was recompiled before they existed needs one more recompile. Until then it plays as before.
+
+- **World at War and Modern Warfare 3** have cheats made for Xeno360: god mode, endless ammo and sprint, enemies that
+  ignore you, no fall damage, game speed, running speed, jump height, gravity, knife reach, field of view and third
+  person. World at War also has flying through walls, endless Zombies points, and buttons that refill ammo and give
+  every weapon. They work with the USA/Europe discs. The launcher finds the game's settings by name while it runs, and
+  a cheat it cannot find is marked **Not found in this game**.
+- **More than 400 other discs** have community patches from
+  [xenia-canary/game-patches](https://github.com/xenia-canary/game-patches): cheats, higher frame rates and picture changes.
+  They were made for an emulator that changes the game's instructions. Xeno360 downloads the file for your exact disc
+  when you ask for it, and translates each patch into a switch. One that needs new code of its own is left out, and
+  the tab says why. Nobody has tested them with recompiled games.
+
+Cheats can break scripted scenes. Keep a save from before. Everything here is for playing alone on your own PC.
+
 ## Settings worth knowing
 
 - **Render resolution** multiplies what the game draws, so 3× is 4K for a 720p game. With
@@ -73,7 +106,7 @@ in the launcher shows what is installed and can install anything missing.
 
 **Even pacing.** World at War and Modern Warfare 3 wait for the TV's next refresh before they show a frame, so on a fast
 screen a frame that is slightly late takes twice as long as the last one. That is stutter, even at a high average.
-**Smooth frame pacing** on the Frame rate tab, on by default, shows every frame for the same time instead. If your PC
+**Smooth frame pacing** under Frame rate, on by default, shows every frame for the same time instead. If your PC
 cannot hold the full rate, the game settles on the next lower one it can hold and tries again later. Without G-Sync or
 FreeSync that is an even fraction of your refresh rate, such as 165, 82 or 55. With it, turn on **My monitor has G-Sync
 or FreeSync**, and the game can choose from many more. The F1 menu shows the rate it holds, and the game log has a line
@@ -82,7 +115,7 @@ about it every 15 seconds or so.
 **Saved shaders.** The first time a game shows something new, its shader has to be compiled, which can cause a short
 hitch or make an object appear late. Each one is saved and prepared at the next start, so that place is smooth from then
 on. The start takes a few seconds longer as the number grows. They are kept in `shader-cache` in the data folder, and
-stay there when you remove a game, add it again or recompile it. The Detail tab shows how many there are.
+stay there when you remove a game, add it again or recompile it. **Show every setting** has them under Detail, with their number.
 
 If it still stutters: lower the render resolution one step, and keep the disc image on an SSD outside OneDrive or another
 folder that is being synchronized. After moving it, use More > Game files have moved.
@@ -128,22 +161,23 @@ a USB drive. You can also drop them on the window. The launcher keeps the ones m
 ## Games with extra fixes
 
 - **Modern Warfare 3** (USA/Europe disc): campaign and Special Ops.
-- **World at War** (USA/Europe disc): campaign and Nazi Zombies. The This game tab can unlock Nazi Zombies without
+- **World at War** (USA/Europe disc): campaign and Nazi Zombies. The Cheats tab can unlock Nazi Zombies without
   the campaign, or start the game straight in it.
-- **Gears of War 3** (disc version 0.0.0.11): missed functions, 30 fps unlock and effect switches on the This game
+- **Gears of War 3** (disc version 0.0.0.11): missed functions, 30 fps unlock and effect switches on the Cheats
   tab. Not confirmed on this launcher yet. The function list comes from
   [gears-of-war-3-recomp](https://github.com/Flippage/gears-of-war-3-recomp) by Flippage and contributors, which is
   also a complete PC version of its own.
 
-Multiplayer is a separate program on both Call of Duty discs, which the launcher does not build yet.
+Multiplayer is a separate program on both Call of Duty discs, which the launcher does not build yet. The names of the
+engine's parts in the cheats follow [codxe](https://github.com/Lierrmm/codxe) (MIT).
 
 ## When a recompile or game fails
 
-- **"The title has exited".** The game closed itself. Set **Game memory limit** to **No limit** on the Detail tab.
+- **"The title has exited".** The game closed itself. Set **Game memory limit** to **No limit** under Detail, after **Show every setting**.
 - **Analysis errors.** The launcher adds functions the analysis missed and tries again. If errors remain, add
   entries to `custom.toml` in the project folder (More > Open project folder). The
   [SDK guide](https://docs.rexglue.com) explains the format.
-- **Out of memory.** Lower **Compile jobs** on the Recompile tab.
+- **Out of memory.** Lower **Compile jobs** on the Log tab.
 - **Crashes, or missing effects.** Try the other Graphics API, then **Effects the game reads back: Full**, then
   **Shader accuracy: Exact**. More > Show last game log has the reason for a crash.
 
@@ -156,7 +190,8 @@ yourself, as you would the disc image.
 ## Tests
 
 `python -m unittest discover tests` uses a small original PowerPC program, not a game.
-`tests\test_windows_installer.ps1` checks the Windows installer without installing anything.
+`tests\test_windows_installer.ps1` checks the Windows installer without installing anything. `packaging/make_data.py` renews
+the lists of community patches and PC versions.
 
 ## Making a release
 

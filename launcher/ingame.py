@@ -56,24 +56,40 @@ NEW_CLASS = '''GetRecompiledModule()) {}
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
     return LauncherAddSettings(settings);
   }
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    REX_TRY_VOID(TitleApp::OnTitleLaunch(title));
+    LauncherStartCheats(title);
+    return rex::Ok();
+  }
   rex::Result<void> OnInit() override {
     REX_TRY_VOID(TitleApp::OnInit());
     LauncherAddMenu(GetUI());
     return rex::Ok();
   }
 };'''
+LAST_CLASS = NEW_CLASS.replace('''  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    REX_TRY_VOID(TitleApp::OnTitleLaunch(title));
+    LauncherStartCheats(title);
+    return rex::Ok();
+  }
+''', "")
 DECLARATIONS = '''namespace rex::ui {
 class IUISystem;
 }
 rex::Result<void> LauncherAddSettings(rex::SettingsRegistry& settings);
 void LauncherAddMenu(rex::ui::IUISystem& ui);
+void LauncherStartCheats(rex::kernel::TitleRuntime& title);
 
 class '''
+LAST_DECLARATIONS = DECLARATIONS.replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "").removesuffix("class ")
 
 
 def add_to_main(text: str) -> str:
     """The project's main.cpp with the menu added. Returned unchanged when the class is not the SDK's own."""
-    if "LauncherAddMenu" in text or text.count(OLD_CLASS) != 1 or text.count("\nclass ") != 1:
+    if "LauncherStartCheats" in text:
+        return text
+    text = text.replace(LAST_CLASS, OLD_CLASS).replace(LAST_DECLARATIONS, "")          # as the version before this one left it
+    if text.count(OLD_CLASS) != 1 or text.count("\nclass ") != 1:
         return text
     return text.replace(OLD_CLASS, NEW_CLASS).replace("\nclass ", "\n" + DECLARATIONS, 1)
 
@@ -92,11 +108,16 @@ SOURCE = r"""// Written by the launcher before each recompile.
 
 #include <imgui.h>
 #include <rex/app/app.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
 #include <rex/result.h>
 #include <rex/setting.h>
 #include <rex/settings_registry.h>
 #include <rex/ui/ui_system.h>
 #include <rex/ui/window.h>
+
+#include "launcher_cheats.h"
 
 namespace {
 
@@ -255,6 +276,7 @@ class LauncherSettings final : public rex::SettingOwner {
   REX_SETTING(bool, pacing, true, "Show every frame for the same time");
   REX_SETTING(bool, adaptive_sync, false, "The monitor uses G-Sync or FreeSync");
   REX_SETTING(f64, frame_cap, 0.0, "Most frames per second, 0 for no cap", rex::Range{0.0, 1000.0});
+  REX_SETTING(std::string, cheats, "", "The cheats and patches that are switched on");
 };
 
 LauncherSettings& Settings() {
@@ -303,6 +325,13 @@ class Menu final : public rex::ui::DialogBase {
             ImGui::EndChild();
             ImGui::EndTabItem();
           }
+        }
+        if (LauncherCheatCount() > 0 && ImGui::BeginTabItem("Cheats")) {
+          LauncherCheatsShown();
+          ImGui::BeginChild("cheats", ImVec2(0, -56 * scale));
+          Cheats(scale);
+          ImGui::EndChild();
+          ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
       }
@@ -408,6 +437,59 @@ class Menu final : public rex::ui::DialogBase {
     }
     if (std::string_view(page) == "Controls") {
       Keys(scale);
+    }
+  }
+
+  void Cheats(float scale) {
+    std::string_view group;
+    const float width = 300 * scale;
+    const float right = ImGui::GetContentRegionMax().x - width - 6 * scale;
+    for (int i = 0; i < LauncherCheatCount(); ++i) {
+      LauncherCheat& cheat = LauncherCheatAt(i);
+      if (group != cheat.group) {
+        ImGui::Dummy(ImVec2(0, group.empty() ? 0 : 8 * scale));
+        group = cheat.group;
+        ImGui::TextColored(ImVec4(0.91f, 0.63f, 0.23f, 1), "%s", cheat.group);
+        ImGui::Separator();
+      }
+      const int state = cheat.state;
+      ImGui::PushID(i);
+      ImGui::BeginDisabled(state != 1);
+      ImGui::BeginGroup();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(cheat.label);
+      if (state != 1) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", state < 0 ? "Not found in this game" : "Looking for it");
+      }
+      if (*cheat.help) {
+        Font(scale, 14.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::PushTextWrapPos(right - 20 * scale);
+        ImGui::TextUnformatted(cheat.help);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+      }
+      ImGui::EndGroup();
+      ImGui::SameLine(right);
+      ImGui::SetNextItemWidth(width);
+      float value = cheat.value;
+      bool on = value != cheat.normal;
+      if (cheat.kind == 2) {
+        if (ImGui::Button("Do it", ImVec2(120 * scale, 0))) {
+          LauncherCheatSet(i, 1.0f);
+        }
+      } else if (cheat.kind == 0 ? ImGui::Checkbox("##cheat", &on)
+                                 : ImGui::SliderFloat("##cheat", &value, cheat.low, cheat.high,
+                                                      (std::string(cheat.high > 20.0f ? "%.0f" : "%.2f") + cheat.unit).c_str(),
+                                                      ImGuiSliderFlags_AlwaysClamp)) {
+        LauncherCheatSet(i, cheat.kind == 0 ? (on ? 1.0f : 0.0f) : value);
+        Write("launcher.cheats", LauncherCheatText());
+      }
+      ImGui::EndDisabled();
+      ImGui::Separator();
+      ImGui::PopID();
     }
   }
 
@@ -642,6 +724,33 @@ void LauncherPacingResult(double target, double average, double slowest) {
 
 rex::Result<void> LauncherAddSettings(rex::SettingsRegistry& settings) {
   return settings.Register(Settings());
+}
+
+// Pages that hold code or constants cannot be written until this allows it.
+bool LauncherUnprotect(uint32_t address, uint32_t size) {
+  auto* const runtime = REX_RUNTIME();
+  auto* const memory = runtime ? dynamic_cast<rex::kernel::GuestAddressSpace*>(&runtime->GetGuestHeap()) : nullptr;
+  auto* const heap = memory ? memory->LookupHeap(address) : nullptr;
+  if (!heap) {
+    return false;
+  }
+  constexpr uint32_t kWanted = rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite;
+  for (const uint32_t at : {address, address + size - 1}) {
+    uint32_t now = 0;
+    if (!heap->QueryProtect(at, &now) || ((now & kWanted) != kWanted && !heap->Protect(at & ~0xFFFu, 0x1000, kWanted))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void LauncherNote(const std::string& text) {
+  REXLOG_INFO("{}", text);
+}
+
+void LauncherStartCheats(rex::kernel::TitleRuntime& title) {
+  LauncherCheatRead(Settings().cheats.Get());
+  LauncherCheatsLaunch(title.GetMembase().GetBase());
 }
 
 void LauncherAddMenu(rex::ui::IUISystem& ui) {

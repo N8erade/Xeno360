@@ -27,6 +27,24 @@ class Part:
 
 
 @dataclass(frozen=True)
+class CodEngine:
+    """Where one exact build of a Call of Duty game keeps the things that cheats change.
+
+    Read from the recompiled code of each game: `value` and `type` from the functions that use its variables, the
+    player from the function that hurts him, which leaves when bit 0 of `flags` is set. World at War still has the
+    console commands for these things, and they show the rest. The structure names follow github.com/Lierrmm/codxe (MIT).
+    """
+    value: int            # in a variable of the engine
+    type: int
+    entity: int           # the first player
+    client: int           # in an entity
+    flags: int
+    noclip: int = 0       # in a client
+    points: int = 0
+    commands: bool = False        # understands "give"
+
+
+@dataclass(frozen=True)
 class KnownGame:
     name: str
     version: int                      # raise when the fixes change, so games are recompiled once
@@ -37,6 +55,7 @@ class KnownGame:
     parts: tuple[Part, ...] = ()      # C++ for functions that can move
     settings: dict = field(default_factory=dict)
     note: str = ""
+    cod: CodEngine | None = None
 
 
 # Modern Warfare 3, USA/Europe disc, default.xex 0.0.0.2 (campaign and Special Ops).
@@ -205,7 +224,7 @@ GEARS3_FUNCTIONS = tuple("""
 
 GEARS3_PATCHES = (
     Patch("unlock_fps", "Unlock 30 fps", "Removes the game's 30 fps cap, for 60 fps at the original refresh rate. "
-          "Raise Game refresh rate on the Frame rate tab to go higher.", True,
+          "Raise Game refresh rate under Frame rate to go higher.", True,
           ((0x8253D9B0, "", 0), (0x82AF66BC, "r11", 1))),
     Patch("no_motion_blur", "Turn off motion blur", "Also avoids ghosting when the camera turns quickly.", True,
           ((0x82430640, "r11", 0), (0x827A2BCC, "r11", 0))),
@@ -236,6 +255,7 @@ KNOWN: dict[str, KnownGame] = {
         source=MW3_SOURCE,
         settings={"memory": 0},
         note="Campaign and Special Ops only. Multiplayer is a separate program on the disc.",
+        cod=CodEngine(value=8, type=6, entity=0x82F4E160, client=268, flags=316),
     ),
     "4344dd3ba37eab7a4f2156c036f7d3a57b460505": KnownGame(
         name="Call of Duty: World at War",
@@ -244,6 +264,7 @@ KNOWN: dict[str, KnownGame] = {
         patches=WAW_PATCHES,
         settings={"memory": 0},
         note=WAW_NOTE,
+        cod=CodEngine(value=12, type=10, entity=0x82918F00, client=384, flags=436, noclip=8760, points=8376, commands=True),
     ),
 }
 NONE = KnownGame("", 0)
@@ -276,20 +297,13 @@ def patch_manifest(game: KnownGame) -> str:
     return "\n".join(out) + "\n"
 
 
-def patch_source(game: KnownGame) -> str:
-    patches = [p for p in game.patches if p.sites]       # the others are read by the game's own source
-    if not patches:
-        return ""
-    out = ["", "#include <cstdlib>", "#include <cstring>", "",
-           "// The launcher passes each switch as an environment variable when it starts the game."]
+def patch_source(patches: tuple[Patch, ...], number: dict[str, int]) -> str:
+    """The hooks of the launcher's own patches. `number` is the place of each one in the list of switches."""
+    out = []
     for patch in patches:
-        flag = f"On_{patch.id}()"
-        out += [f"static bool {flag} {{",
-                f'  static const char* value = std::getenv("RECOMP_PATCH_{patch.id.upper()}");',
-                f'  static const bool on = value ? std::strcmp(value, "1") == 0 : {str(patch.default).lower()};',
-                "  return on;", "}"]
-        for number, (_, register, value) in enumerate(patch.sites):
+        for site, (_, register, value) in enumerate(patch.sites):
             parameter = f"PPCRegister& {register}" if register else ""
             change = f" {register}.s64 = {value};" if register else ""
-            out.append(f"bool launcher_{patch.id}_{number}({parameter}) {{ if (!{flag}) return false;{change} return true; }}")
-    return "\n".join(out) + "\n"
+            out.append(f"bool launcher_{patch.id}_{site}({parameter}) "
+                       f"{{ if (!LauncherSwitch({number[patch.id]})) return false;{change} return true; }}")
+    return "\n".join(out) + "\n" if out else ""

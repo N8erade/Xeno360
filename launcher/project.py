@@ -9,12 +9,12 @@ import signal
 import subprocess
 import threading
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from .gamefiles import GameFileError, GameSource, identify
 from .known_games import KNOWN, KnownGame, lookup, patch_manifest, patch_source
-from . import engine, ingame, pacing, repairs, shaders
+from . import cheats, community, engine, ingame, pacing, repairs, shaders
 from .settings import SettingsFile
 from .toolchain import NO_WINDOW, PLATFORM, SDK_VERSION, WINDOWS, Cancelled, Toolchain
 
@@ -35,8 +35,8 @@ CRASH_ADVICE = (
     ("over the title memory budget",
      "The game ran out of its memory limit and closed. The launcher has removed the limit. Press Play again."),
     ("Failed to create a scaled resolve buffer",
-     "Your graphics driver cannot use this render resolution with Vulkan. Choose 2× or lower on the Display tab, "
-     "or Direct3D 12 on the Detail tab if you are on Windows."),
+     "Your graphics driver cannot use this render resolution with Vulkan. Choose 2× or lower under Display, "
+     "or Direct3D 12 under Detail if you are on Windows. Show every setting has both."),
 )
 
 
@@ -87,6 +87,11 @@ class Game:
     fixes: dict[str, dict[str, str]] = field(default_factory=dict)   # binary -> address -> "bl", "b" or "run"
     update: dict = field(default_factory=dict)         # the installed title update: id, name, version
     built_update: str = ""                             # id of the update that was recompiled
+    built_switches: dict[str, str] = field(default_factory=dict)       # cheats and patches in the program: id -> kind
+    built_cheats: str = ""                             # cheats.signature of that program
+    left_out: dict[str, str] = field(default_factory=dict)             # community patches that do not fit, and why
+    rating: str = ""                                   # how well it runs, one of compat.RATINGS
+    played: float = 0.0                                # seconds
 
     # -- storage -------------------------------------------------------------
     def save(self):
@@ -105,7 +110,8 @@ class Game:
         data.pop("folder")
         # A relative path starts at the folder that holds the launcher's own. An absolute one replaces it.
         root = Path(os.path.normpath(folder.parent.parent.parent / source["root"]))
-        return cls(folder=folder, source=GameSource(**{**source, "root": root}), **data)
+        known = {f.name for f in fields(cls)}              # a file from a newer launcher can hold more
+        return cls(folder=folder, source=GameSource(**{**source, "root": root}), **{k: v for k, v in data.items() if k in known})
 
     def _relative(self, path: Path) -> str:
         """Game files that are kept beside the launcher stay found when everything moves, or the drive letter changes."""
@@ -208,12 +214,57 @@ class Game:
         self.source = found
         self.save()
 
+    # -- cheats and patches --------------------------------------------------
     def patch_on(self, patch) -> bool:
         return self.options.get(patch.id, patch.default)
 
     def play_env(self) -> dict[str, str]:
+        """What the game's own fixes read when they start. The rest is in the settings, so it can change while playing."""
         return {**os.environ, **{f"RECOMP_PATCH_{p.id.upper()}": "1" if self.patch_on(p) else "0"
                                  for p in self.known.patches}}
+
+    def switch_defaults(self) -> dict[str, float]:
+        return {p.id: float(self.patch_on(p)) for p in self.known.patches if p.sites}
+
+    def switch_values(self) -> dict[str, float]:
+        """The cheats and patches as they are set now, by the launcher or by the menu in the game."""
+        chosen = cheats.read(self.settings.flat.get(cheats.SETTING, ""))
+        return {s.id: chosen.get(s.id, self.switch_defaults().get(s.id, s.normal)) for s in cheats.switches(self) if s.kind != "button"}
+
+    def set_switch(self, id_: str, value: float):
+        settings = self.settings
+        settings.flat[cheats.SETTING] = cheats.write({**cheats.read(settings.flat.get(cheats.SETTING, "")), id_: float(value)})
+        settings.save()
+
+    def clear_switches(self):
+        settings = self.settings
+        settings.flat[cheats.SETTING] = cheats.write({s.id: s.normal for s in cheats.switches(self) if s.kind != "button"})
+        settings.save()
+
+    @property
+    def needs_cheats(self) -> bool:
+        """The program has other cheats than the launcher offers for it. It plays anyway."""
+        return self.ready and self.built_cheats != cheats.signature(self)
+
+    def _community(self) -> community.Sites:
+        """Where the community patches go in this game's code. Known only once the code has been translated."""
+        found = community.patches(self)
+        header = self.project / f"generated/default/{self.id}_pch.h"
+        if not found or not header.exists():
+            return community.Sites()
+        taken = frozenset(site[0] for p in self.known.patches for site in p.sites) | {
+            int(a, 16) for a in self.repairs.get("jumps", [])}
+        return community.resolve(found, engine.functions(header.parent), header.read_text("utf-8"), taken)
+
+    def _switches(self, sites) -> tuple:
+        """Those that really go into the program."""
+        there = {id_ for users in sites.hooks.values() for id_, _, _ in users} | {id_ for id_, _, _ in sites.data}
+        return tuple(s for s in cheats.switches(self) if not s.group.startswith("Community") or s.id in there)
+
+    def locate_patches(self) -> bool:
+        """Works out the community patches again. True when that changes what has to be translated."""
+        before, self.sites = self.sites, self._community()
+        return community.manifest(before) != community.manifest(self.sites)
 
     def learn_from_crash(self) -> str:
         """Records a function the game called but the recompiler had missed. Returns what to tell the player."""
@@ -316,6 +367,14 @@ class Game:
             return (self.patched / inside).as_posix()
         return inside if self.source.kind != "folder" else (self.source.root / inside).as_posix()
 
+    @property
+    def sites(self) -> community.Sites:
+        return getattr(self, "_sites", None) or community.Sites()
+
+    @sites.setter
+    def sites(self, value):
+        self._sites = value
+
     def write_manifest(self):
         out = [
             "# Written by the launcher before each recompile. Put your own functions, jump tables and",
@@ -345,6 +404,9 @@ class Game:
                 if self.known.functions or any(p.sites for p in self.known.patches):
                     _write_if_changed(self.project / "known.toml", patch_manifest(self.known))
                     includes.append("known.toml")
+                if self.sites.hooks:
+                    _write_if_changed(self.project / "community.toml", community.manifest(self.sites))
+                    includes.append("community.toml")
                 if self._jumps():
                     _write_if_changed(self.project / "repairs.toml", repairs.manifest(self._jumps()))
                     includes.append("repairs.toml")
@@ -390,9 +452,13 @@ class Game:
         """Adds the launcher's replacement functions to the program. Your own hooks file is not touched."""
         name = "src/launcher_fixes.cpp"
         header = f'#include "generated/default/{self.id}_funcs.h"\n'
+        items = self._switches(self.sites)
+        number = {s.id: place for place, s in enumerate(items)}
+        patches = community.source(self.sites, number)
+        _write_if_changed(self.project / "src/launcher_cheats.h", cheats.HEADER)
         _write_if_changed(self.project / name, "// Written by the launcher for this exact game.\n\n" + header
-                          + self._replacements() + patch_source(self.known)
-                          + repairs.source(self._jumps()))
+                          + '#include "launcher_cheats.h"\n' + self._replacements() + patch_source(self.known.patches, number)
+                          + (community.HELPERS + patches if patches else "") + repairs.source(self._jumps()))
         cmake = self.project / "CMakeLists.txt"
         text = cmake.read_text("utf-8")
         hooks = f"src/{self.id}_hooks.cpp"
@@ -401,10 +467,12 @@ class Game:
                 raise BuildError("CMakeLists.txt in the project folder was changed, so the launcher cannot add its fixes. "
                                  f"Add {name} next to your own source files and try again.")
             text = text.replace(hooks, f"{hooks} {name}", 1)
-        menu, system = "src/launcher_menu.cpp", "src/launcher_system.cpp"
+        menu, system, switches = "src/launcher_menu.cpp", "src/launcher_system.cpp", "src/launcher_cheats.cpp"
+        _write_if_changed(self.project / switches, f'#include "generated/default/{self.id}_pch.h"\n'
+                          + cheats.source(items, self.known.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data))
         _write_if_changed(self.project / menu, ingame.source(self.name, self.supports))
         _write_if_changed(self.project / system, pacing.SYSTEM_SOURCE)
-        for extra in (menu, system):
+        for extra in (menu, system, switches):
             if extra not in text:
                 text = text.replace(name, f"{name} {extra}", 1)
         _write_if_changed(cmake, text)
@@ -558,6 +626,7 @@ class Builder:
                                  "--project-root", game.project], game.project)
             if code:
                 raise BuildError("The SDK could not create the project. The log has the reason.")
+        game.locate_patches()
         game.write_manifest()
 
         self.on_step(1, "")
@@ -588,6 +657,12 @@ class Builder:
                     [f"{len(merged['jumps'])} table jump(s)"] if merged["jumps"] else [])
                 self.on_log(f"Launcher: repairing {' and '.join(parts)}, then translating again.")
                 self._translate()
+        if game.locate_patches():
+            self.on_log("Launcher: adding the community patches, then translating again.")
+            game.write_manifest()
+            self._translate()
+        game.left_out = dict(game.sites.left_out)
+        game.write_manifest()
 
         self.on_step(2, "")
         clang = Path(self.tools.clang() or "clang++")
@@ -616,6 +691,8 @@ class Builder:
             raise BuildError("The compile finished but made no program. The log has the details.")
         game.built, game.built_with, game.built_fixes = time.time(), SDK_VERSION, game.known.version
         game.learned, game.built_update = False, game.update.get("id", "")
+        game.built_cheats = cheats.signature(game)
+        game.built_switches = {s.id: s.kind for s in game._switches(game.sites)}
         game.save()
         self.on_log(f"Done in {time.time() - started:.0f} seconds: {game.program}")
 

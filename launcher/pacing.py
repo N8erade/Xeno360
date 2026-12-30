@@ -274,6 +274,9 @@ class Pacer {
     const Clock::time_point now = Clock::now();
     const u32 interval = ctx.r3.u32 + @INTERVAL@u;
     const bool on = LauncherPacing();
+    LauncherCheatsFrame(&ctx, base, [](void* context, u8* memory, const char* text) {
+      Command(*static_cast<PPCContext*>(context), memory, text);
+    });
     if (frames_++ == 0) {
       first_ = now;
     }

@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]
 import make_test_xex as maker
 from unittest import mock
 
-from launcher import VERSION, content, engine, gamefiles, known_games, move, pacing, repairs, settings, shaders, toolchain, update
+from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, ppc, repairs, settings, shaders, toolchain, update
 from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
 from launcher.toolchain import Cancelled, Toolchain
 
@@ -556,6 +556,187 @@ class Update(Base):
         self.assertTrue(window.banner.isHidden())
 
 
+HEADER = ("#define REX_IMAGE_BASE 0x82000000ull\n#define REX_IMAGE_SIZE 0x10000ull\n"
+          "#define REX_CODE_BASE 0x82001000ull\n#define REX_CODE_SIZE 0x1000ull\n")
+CODE = [("82001000", ["li r3,1", "beq cr6,0x8200100c", "bl 0x82001100", "rlwinm r5,r6,2,0,29", "blr"]), ("82001100", ["lfs f0,8(r3)", "blr"])]
+
+
+def patch_file(*entries) -> str:
+    """entries: (name, [(kind, address, value)])"""
+    out = ['title_id = "54455354"']
+    for name, writes in entries:
+        out += ["[[patch]]", f'name = "{name}"', 'author = "someone"']
+        for kind, address, value in writes:
+            out += [f"[[patch.{kind}]]", f"address = 0x{address:08X}", f"value = {value}"]
+    return "\n".join(out) + "\n"
+
+
+class Patches(Base):
+    def resolve(self, *entries, taken=frozenset()):
+        found = community.parse(patch_file(*entries))
+        return found, community.resolve(found, CODE, HEADER, taken)
+
+    def test_instructions_survive_the_round_trip(self):
+        for text in ("li r3,-5", "lis r11,-32253", "addi r5,r6,-16", "ori r5,r6,4660", "cmpwi cr6,r11,-1", "cmplwi r4,7", "lwz r5,-8(r6)",
+                     "stfs f13,40(r31)", "beq cr6,0x82001020", "bne 0x82000ff0", "bl 0x82001100", "nop", "blr"):
+            word = ppc.assemble(text, 0x82001000)
+            self.assertIsNotNone(word, text)
+            self.assertIsNotNone(ppc.translate(word, 0x82001000), text)
+        self.assertEqual(ppc.translate(0x38600005, 0).code, "ctx.r3.s64 = 5;")
+        self.assertEqual(ppc.translate(0x419A0010, 0x82001000), ppc.Step("ctx.cr6.eq", "test", 0x82001010))
+        for unknown in (0x7C0802A6, 0x4E800421, 0x44000002, 0x54C5003F, 0x42000010, 0x00000000):      # mflr, bctrl, sc, clrrwi., bdnz, data
+            self.assertIsNone(ppc.translate(unknown, 0x82001000), hex(unknown))
+
+    def test_what_fits_is_converted(self):
+        found, sites = self.resolve(
+            ("Infinite Ammo", [("be32", 0x82001008, "0x60000000"), ("be8", 0x82004000, 7)]),
+            ("Lives", [("be16", 0x82001002, 99)]), ("Skip", [("be16", 0x82001004, "0x4800")]), ("Early out", [("be32", 0x82001100, "0x4E800020")]))
+        self.assertEqual(sites.left_out, {})
+        self.assertEqual({a: users[0][1] for a, users in sites.hooks.items()}, {
+            0x82001008: ppc.Step(""), 0x82001000: ppc.Step("ctx.r3.s64 = 99;"), 0x82001004: ppc.Step("", "jump", 0x8200100C),
+            0x82001100: ppc.Step("", "return")})
+        self.assertEqual(sites.data, [("x_infinite_ammo", 0x82004000, b"\x07")])
+        self.assertTrue(found[0].cheat)
+        self.assertIn("jump_address_on_true = 0x8200100C", community.manifest(sites))
+
+    def test_what_does_not_fit_is_left_out_whole(self):
+        _, sites = self.resolve(
+            ("Cave", [("be32", 0x82004000, 1), ("be32", 0x82001000, "0x48000F00")]), ("Own code", [("be32", 0x82001800, "0x60000000")]),
+            ("Outside", [("be32", 0x90000000, 1)]), ("Part of a rotate", [("be8", 0x8200100F, 1)]), ("New test", [("be32", 0x82001000, "0x419A0008")]),
+            ("Odd", [("be32", 0x82001000, "0x7C0802A6")]), ("Fine", [("be32", 0x82001000, "0x60000000")]))
+        self.assertEqual(len(sites.left_out), 6)
+        self.assertEqual((list(sites.hooks), sites.data), ([0x82001000], []))
+        self.assertIn("x_fine", self.resolve(("Fine", [("be32", 0x82001000, "0x60000000")]), taken={0x82001000})[1].left_out)
+
+    def test_file_is_only_for_the_exact_disc(self):
+        game = Library(self.dir / "home").add(self.folder(media=0x1234ABCD))
+        with mock.patch.object(community, "_index", lambda: {"54455354/1234ABCD": "Some Game.patch.toml"}):
+            text = patch_file(("60 FPS", [("be32", 0x82001000, "0x60000000")]))
+            with mock.patch("launcher.net.read", lambda url, limit: text.encode()) as _:
+                community.fetch(game)
+            self.assertEqual([s.group for s in cheats.switches(game)], ["Community patches"])
+            with mock.patch("launcher.net.read", lambda url, limit: text.replace("54455354", "11111111").encode()):
+                self.assertRaises(ValueError, community.fetch, game)
+            game.update = {"id": "x", "name": "TU1"}
+            self.assertEqual(community.patches(game), [])
+        self.assertGreater(len(community._index()), 400)
+
+    def folder(self, **kind) -> Path:
+        place = self.dir / "Some Game"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(**kind))
+        return place
+
+    def test_switches_are_kept_in_the_settings(self):
+        game = Library(self.dir / "home").add(self.folder(title_id=0x4156081C, digest=bytes.fromhex("4344dd3ba37eab7a4f2156c036f7d3a57b460505")))
+        self.assertEqual(cheats.in_house(game), ())                    # needs the place where the game shows its frames
+        game.repairs = {"pacing": {"present": "82000000"}}
+        self.assertEqual(game.switch_values()["fov"], 65)
+        game.set_switch("god", 1)
+        game.set_switch("speed", 0.5)
+        self.assertEqual(game.settings.flat["launcher.cheats"], "god=1;speed=0.5")
+        game.settings.set("volume", 0.5)                               # another setting keeps them
+        self.assertEqual((game.switch_values()["god"], game.switch_values()["speed"]), (1, 0.5))
+        game.clear_switches()
+        self.assertEqual((game.switch_values()["god"], game.switch_values()["speed"]), (0, 1))
+        self.assertEqual(cheats.read("a=1;b;=3;c=x;d=2"), {"a": 1, "d": 2})
+
+
+class Compatibility(Base):
+    def test_reports_are_counted_once_for_each_person(self):
+        def issue(who, title):
+            return {"title": title, "user": {"login": who}}
+        good = "Compatibility: Some Game [54455354] "
+        votes = compat.reports([issue("a", good + "Great"), issue("a", good + "Does not work"), issue("b", good + "Playable"),
+                                issue("c", good + "Playable"), issue("d", "It crashes"), issue("e", "Compatibility: X [zz] Great")])
+        self.assertEqual(votes, {"54455354": {"name": "Some Game", "rating": "good", "reports": 3}})
+
+    def test_list_and_own_result(self):
+        place = self.dir / "Night Harbor"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex())
+        library = Library(self.dir / "home")
+        game = library.add(place)
+        listed = compat.entries(library.home, library.games)
+        self.assertEqual([e.title_id for e in listed[:2]], ["415608CB", "4156081C"])
+        self.assertGreater(sum(e.source == "port" for e in listed), 80)
+        self.assertIsNone(compat.for_game(game, library.home))
+        game.rating = "starts"
+        self.assertEqual((compat.for_game(game, library.home).label, compat.for_game(game, library.home).source), ("Starts", "here"))
+        link = compat.report_link(game)
+        self.assertTrue(link.startswith("https://github.com/N8erade/Xeno360/issues/new?title=Compatibility%3A%20Night%20Harbor%20%5B54455354%5D%20Starts"))
+
+    def test_refresh_keeps_what_cannot_be_reached(self):
+        rows = [{"game": "New Game", "console": "Xbox 360", "stage": "Beta", "method": "Static recompilation", "project": "P", "url": "https://x.y",
+                 "platforms": ["Windows"], "note": "ReXGlue"}, {"game": "Bad", "console": "Xbox 360", "stage": "Taken down"}]
+
+        def read(url, limit=0):
+            if url == compat.PORTS:
+                return json.dumps(rows).encode()
+            raise OSError("offline")
+        with mock.patch("launcher.net.read", read):
+            compat.refresh(self.dir)
+        listed = compat.entries(self.dir)
+        self.assertEqual([e.name for e in listed if e.source == "port"], ["New Game"])
+        self.assertEqual(len([e for e in listed if e.source == "players"]), 2)
+        self.assertFalse(compat.stale(self.dir))
+        with mock.patch("launcher.net.read", mock.Mock(side_effect=OSError("offline"))):
+            self.assertRaises(OSError, compat.refresh, self.dir)
+
+
+class Pages(Base):
+    def test_every_page_opens(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from launcher import app
+        from PySide6.QtCore import QEvent, QObject
+        qt = app.make_app()
+        strays = []
+
+        class Watch(QObject):                      # a widget that is shown before it is in a page becomes a window
+            def eventFilter(self, thing, event):
+                if event.type() == QEvent.Show and getattr(thing, "isWindow", lambda: False)() and thing is not window:
+                    strays.append(f"{type(thing).__name__} {getattr(thing, 'text', str)()}")
+                return False
+        window, watch = None, Watch()
+        qt.installEventFilter(watch)
+        self.addCleanup(qt.removeEventFilter, watch)
+        home = self.dir / "home"
+        window = app.Window(Library(home), Toolchain(home))
+        window.show()
+        self.assertTrue(window.start.isVisible())
+        place = self.dir / "World at War"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(title_id=0x4156081C, digest=bytes.fromhex("4344dd3ba37eab7a4f2156c036f7d3a57b460505")))
+        window.add_path(str(place))
+        game = window.game
+        self.assertEqual(window.pages.currentIndex(), app.GAME)
+        game.repairs = {"pacing": {"present": "82000000"}}
+        game.built, game.built_fixes = time.time(), game.known.version
+        game.program.parent.mkdir(parents=True)
+        game.program.write_bytes(b"x")
+        window.open_game(game.id)
+        self.assertTrue(game.needs_cheats)                             # and it can still be played
+        self.assertEqual(window.main_button.text(), "Play")
+        window.open_tab("Cheats")
+        window.rate("good")
+        self.assertEqual(Library(home).games[0].rating, "good")
+        few = sum(not line.isHidden() for line in window.rows.values())
+        window.toggle_all()
+        self.assertGreater(sum(not line.isHidden() for line in window.rows.values()), few + 10)
+        window.show_library()
+        self.assertEqual(len(window.cards.cards), 1)
+        with mock.patch("launcher.compat.refresh"):
+            window.show_compat()
+            window.compat_search.setText("world at war")
+            self.assertEqual(window.compat_box.count(), 2)              # one game, and the space below it
+            end = time.time() + 5
+            while window.reading and time.time() < end:
+                qt.processEvents()
+        self.assertEqual(strays, [])
+        window.close()
+        qt.processEvents()
+
+
 @unittest.skipUnless(READY, "SDK or compilers are not installed")
 class FullRecompile(Base):
     def make(self, first_call=None, dll=False):
@@ -687,6 +868,37 @@ class FullRecompile(Base):
             Builder(game, TOOLS, lambda s: None).run()
         self.assertTrue(game.ready)
         self.assertEqual(game.supports, {"pacing"})
+
+    def test_cheats_and_community_patches_compile(self):
+        place = self.dir / "cheats"
+        place.mkdir()
+        (place / "default.xex").write_bytes(maker.xex(view=True, media=0x1234ABCD))
+        game = Library(self.dir / "home").add(place)
+        real = engine.scan
+        found = {"present": "82001040", "interval": 64, "commands": "82001100"}
+        known = known_games.KnownGame("Test", 1, cod=known_games.CodEngine(12, 10, 0x82003200, 8, 12, 16, 20, True))
+        community.stored(game).write_text(patch_file(
+            ("Steps", [("be32", 0x82001104, "0x90610040"), ("be32", 0x82001108, "0xC0AB0060"), ("be32", 0x8200110C, "0x48000011"),
+                       ("be8", 0x82003104, 7)]),
+            ("Out", [("be32", 0x82001100, "0x4E800020")]), ("Jump", [("be16", 0x82001088, "0x4800")])))
+        with (mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found}),
+              mock.patch("launcher.project.lookup", lambda source: known),
+              mock.patch.object(community, "_index", lambda: {"54455354/1234ABCD": "x"})):
+            Builder(game, TOOLS, lambda s: None).run()
+            self.assertTrue(game.ready)
+            self.assertEqual(game.left_out, {"x_steps": "it calls code of its own"})
+            self.assertFalse(game.needs_cheats)
+            self.assertLessEqual({"god", "noclip", "refill", "fov", "x_out", "x_jump"}, set(game.built_switches))
+            self.assertIn("launcher_x_82001088(ctx)", next((game.project / "generated/default").glob("*_recomp.0.cpp")).read_text())
+            community.stored(game).unlink()
+            self.assertTrue(game.needs_cheats)
+
+    def test_menu_of_an_older_launcher_is_replaced(self):
+        new = ingame.add_to_main("#include <x>\n\nclass App : TitleApp {\n  App() : TitleApp(\"a\", " + ingame.OLD_CLASS)
+        old = new.replace(ingame.NEW_CLASS, ingame.LAST_CLASS).replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "")
+        self.assertNotIn("LauncherStartCheats", old)
+        self.assertIn("LauncherAddMenu", old)
+        self.assertEqual(ingame.add_to_main(old), new)
 
     def test_cancel_then_resume(self):
         game = self.make()

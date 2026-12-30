@@ -9,103 +9,28 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel,
-    QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
-    QPushButton,
-    QScrollArea, QSlider, QSpinBox, QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow, QMenu,
+    QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from . import VERSION, content, move, shaders, update
+from . import VERSION, cheats, community, compat, content, move, shaders, update
 from .gamefiles import GameFileError
+from .look import (
+    AMBER, BLUE, GRAY, GREEN, RED, Badge, Card, Cards, NavButton, NoWheelCombo, NoWheelSlider, Picture, button, empty, label, row,
+    scrolling, sheet,
+)
 from .project import STEPS, BuildError, Builder, Game, Library, suggested_jobs
-from .settings import KEYS, OPTIONS, PAGES, PRESETS, Option
+from .settings import KEYS, OPTIONS, PRESETS, Option
 from .toolchain import NO_WINDOW, WINDOWS, Cancelled, Toolchain, installer_command, supported_machine
 
-STYLE = """
-* { font-size: 14px; color: #e9e6df; }
-QMainWindow, #page, QScrollArea, #scroll { background: #17191d; border: none; }
-#side { background: #101215; }
-#brand { font-size: 17px; font-weight: 600; padding: 18px 18px 10px 18px; }
-QListWidget { background: transparent; border: none; outline: none; }
-QListWidget::item { padding: 9px 12px; margin: 1px 8px; border-radius: 6px; }
-QListWidget::item:hover { background: #1c1f24; }
-QListWidget::item:selected { background: #2a2e35; color: #ffffff; }
-#title { font-size: 28px; font-weight: 600; }
-#muted, #help { color: #a09c93; }
-#help { font-size: 13px; }
-#error { color: #ffb4a2; }
-QPushButton { background: #2a2e35; border: 1px solid #3a3f48; border-radius: 6px; padding: 8px 16px; }
-QPushButton:hover { background: #343942; }
-QPushButton:focus, QComboBox:focus, QSpinBox:focus, QToolButton:focus { border: 1px solid #e8a13a; }
-QPushButton:disabled { color: #6f6c66; background: #202329; border-color: #2a2e35; }
-QPushButton#primary { background: #e8a13a; border-color: #e8a13a; color: #1a1408; font-weight: 600;
-  font-size: 16px; padding: 11px 30px; }
-QPushButton#primary:hover { background: #f4b454; }
-QPushButton#primary:disabled { background: #4b3d24; border-color: #4b3d24; color: #a08d6b; }
-QPushButton#side_button { background: transparent; border: none; text-align: left; padding: 10px 18px; }
-QPushButton#side_button:hover { background: #1c1f24; }
-QPushButton#preset:checked { background: #e8a13a; color: #1a1408; border-color: #e8a13a; }
-QToolButton { background: #2a2e35; border: 1px solid #3a3f48; border-radius: 6px; padding: 10px 14px; }
-QToolButton::menu-indicator { image: none; }
-QTabWidget::pane { border: none; border-top: 1px solid #2a2e35; }
-QTabBar { background: #17191d; }
-QTabBar::tab { background: transparent; padding: 10px 2px; margin-right: 24px; color: #a09c93;
-  border-bottom: 2px solid transparent; }
-QTabBar::tab:selected { color: #ffffff; border-bottom: 2px solid #e8a13a; }
-QTabBar::tab:focus { color: #f4b454; }
-QComboBox, QSpinBox { background: #22262c; border: 1px solid #3a3f48; border-radius: 6px; padding: 7px 10px;
-  min-width: 210px; }
-QSpinBox { min-width: 80px; }
-QComboBox QAbstractItemView, QMenu { background: #22262c; border: 1px solid #3a3f48; selection-background-color: #3a3f48; }
-QMenu::item { padding: 7px 22px; } QMenu::item:selected { background: #3a3f48; }
-#banner { background: #22262c; border-bottom: 1px solid #3a3f48; }
-#row { border: none; border-bottom: 1px solid #22262c; }
-QPlainTextEdit { background: #101215; border: 1px solid #22262c; border-radius: 6px; color: #c9c5bc; }
-QProgressBar { background: #22262c; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; }
-QProgressBar::chunk { background: #e8a13a; border-radius: 3px; }
-QSlider::groove:horizontal { height: 4px; background: #3a3f48; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #e8a13a; border-radius: 2px; }
-QSlider::handle:horizontal { background: #e9e6df; width: 16px; margin: -6px 0; border-radius: 8px; }
-QSlider::handle:horizontal:focus { background: #f4b454; }
-QCheckBox { spacing: 10px; }
-QCheckBox::indicator { width: 20px; height: 20px; border-radius: 5px; border: 1px solid #5a606b; background: #22262c; }
-QCheckBox::indicator:checked { background: #e8a13a; border-color: #e8a13a; image: url(CHECK); }
-QCheckBox::indicator:focus { border-color: #f4b454; }
-QScrollBar:vertical { background: transparent; width: 10px; }
-QScrollBar::handle:vertical { background: #3a3f48; border-radius: 5px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
-QMessageBox, QInputDialog { background: #22262c; }
-QLineEdit { background: #17191d; border: 1px solid #3a3f48; border-radius: 6px; padding: 7px 10px; }
-"""
-
-
-def label(text="", name="", wrap=False) -> QLabel:
-    w = QLabel(text)
-    w.setObjectName(name)
-    w.setWordWrap(wrap)
-    w.setTextFormat(Qt.PlainText)
-    return w
-
-
-def scrolling(widget: QWidget) -> QScrollArea:
-    area = QScrollArea()
-    area.setWidgetResizable(True)
-    widget.setObjectName("scroll")
-    area.setWidget(widget)
-    return area
-
-
-class NoWheelCombo(QComboBox):
-    """Scrolling the page must not change a setting."""
-    def wheelEvent(self, event):
-        event.ignore()
-
-
-class NoWheelSlider(QSlider):
-    def wheelEvent(self, event):
-        event.ignore()
+LIBRARY, GAME, COMPATIBILITY, SETUP = range(4)             # pages of the window
+# The settings most people want. The rest shows with "Show every setting".
+ESSENTIAL = {"window", "monitor", "pacing", "adaptive", "paced_cap", "cap", "volume", "language"}
+SETTING_PAGES = ("Display", "Frame rate", "Detail", "Sound")
+STATUS_COLORS = {"great": GREEN, "good": GREEN, "starts": AMBER, "broken": RED, "port_working": BLUE, "port_beta": BLUE, "port_early": GRAY}
 
 
 class Worker(QObject):
@@ -120,11 +45,14 @@ class Worker(QObject):
     exited = Signal(str, int, float)
     added = Signal(str, str, bool)             # game id, message, failed
     update = Signal(str, str, str)             # state, version, text
+    patches = Signal(str, str)                 # game id, what went wrong
+    compat = Signal(str)                       # what went wrong
 
 
 class OptionRow(QFrame):
-    def __init__(self, option, changed):
+    def __init__(self, option, changed, unit="×", digits=1):
         super().__init__()
+        self.unit, self.digits = unit, digits
         self.setObjectName("row")
         self.option, self.changed, self.quiet = option, changed, False
         line = QHBoxLayout(self)
@@ -145,7 +73,7 @@ class OptionRow(QFrame):
             self.control.setRange(round(low / step), round(high / step))
             self.control.setFixedWidth(170)
             self.number = label("", "muted")
-            self.number.setFixedWidth(48)
+            self.number.setMinimumWidth(48)
             self.control.valueChanged.connect(self._emit)
             line.addWidget(self.number)
         else:
@@ -167,7 +95,7 @@ class OptionRow(QFrame):
     def _show_number(self):
         if self.option.kind == "slider":
             v = self.value()
-            self.number.setText(f"{v * 100:.0f}%" if self.option.percent else f"{v:.1f}×")
+            self.number.setText(f"{v * 100:.0f}%" if self.option.percent else f"{v:.{self.digits}f}{self.unit}")
 
     def _emit(self, *_):
         self._show_number()
@@ -275,6 +203,8 @@ class Window(QMainWindow):
         self.setup_shown = False
         self.adding = False
         self.running: dict[str, subprocess.Popen] = {}
+        self.fetching = False                  # community patches
+        self.reading = False                   # compatibility lists
         self.logs: dict[str, list[str]] = {}
         self.messages: dict[str, tuple[str, bool]] = {}
         self.tools_ready = False
@@ -290,12 +220,12 @@ class Window(QMainWindow):
             (self.events.built, self.on_built), (self.events.download, self.on_download),
             (self.events.installed, self.on_installed), (self.events.checked, self.on_checked),
             (self.events.exited, self.on_exited), (self.events.added, self.on_added),
-            (self.events.update, self.on_update),
+            (self.events.update, self.on_update), (self.events.patches, self.on_patches), (self.events.compat, self.on_compat),
         ):
             signal.connect(slot)
         self.setWindowTitle("Xeno360")
-        self.resize(1120, 760)
-        self.setMinimumSize(860, 560)
+        self.resize(1180, 800)
+        self.setMinimumSize(900, 580)
         self.setAcceptDrops(True)
 
         body = QWidget()
@@ -310,8 +240,9 @@ class Window(QMainWindow):
         right.addWidget(self.pages, 1)
         row.addLayout(right, 1)
         self.setCentralWidget(body)
-        self.pages.addWidget(self._welcome_page())
+        self.pages.addWidget(self._library_page())
         self.pages.addWidget(self._game_page())
+        self.pages.addWidget(self._compat_page())
         self.pages.addWidget(self._setup_page())
         self.refresh_library()
         self.check_tools()
@@ -322,27 +253,32 @@ class Window(QMainWindow):
     def _sidebar(self):
         side = QWidget()
         side.setObjectName("side")
-        side.setFixedWidth(250)
+        side.setFixedWidth(214)
         col = QVBoxLayout(side)
-        col.setContentsMargins(0, 0, 0, 10)
-        col.setSpacing(2)
-        col.addWidget(label("Xeno360", "brand"))
-        self.list = QListWidget()
-        self.list.setAccessibleName("Games")
-        self.list.setIconSize(QSize(28, 28))
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)     # long names end in dots instead
-        self.list.setTextElideMode(Qt.ElideRight)
-        self.list.currentItemChanged.connect(lambda item, _: item and self.open_game(item.data(Qt.UserRole)))
-        self.list.itemClicked.connect(lambda item: self.open_game(item.data(Qt.UserRole)))
-        col.addWidget(self.list, 1)
-        self.add_file_button = QPushButton("Add disc image or .xex")
-        self.add_folder_button = QPushButton("Add game folder")
-        self.setup_button = QPushButton("Setup")
-        for button, action in ((self.add_file_button, self.add_file), (self.add_folder_button, self.add_folder),
-                               (self.setup_button, self.show_setup)):
-            button.setObjectName("side_button")
-            button.clicked.connect(action)
-            col.addWidget(button)
+        col.setContentsMargins(0, 18, 0, 14)
+        col.setSpacing(4)
+        head = QHBoxLayout()
+        head.setContentsMargins(20, 0, 16, 16)
+        head.setSpacing(10)
+        logo = label()
+        picture = QPixmap(str(Path(__file__).parent / "icon.png"))
+        ratio = self.devicePixelRatioF()
+        picture = picture.scaled(QSize(30, 30) * ratio, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        picture.setDevicePixelRatio(ratio)
+        logo.setPixmap(picture)
+        head.addWidget(logo)
+        head.addWidget(label("Xeno360", "brand"), 1)
+        col.addLayout(head)
+        self.library_nav = NavButton("Library", "library", AMBER)
+        self.compat_nav = NavButton("Compatibility", "check", GREEN)
+        self.setup_nav = NavButton("Setup", "gear", BLUE)
+        for nav, action in ((self.library_nav, self.show_library), (self.compat_nav, self.show_compat), (self.setup_nav, self.show_setup)):
+            nav.clicked.connect(lambda _=False, a=action: a())
+            col.addWidget(nav)
+        col.addStretch(1)
+        version = label(f"Version {VERSION}", "version")
+        version.setContentsMargins(22, 0, 0, 0)
+        col.addWidget(version)
         return side
 
     def _banner(self):
@@ -362,41 +298,83 @@ class Window(QMainWindow):
         self.banner.hide()
         return self.banner
 
-    def _welcome_page(self):
+    def _library_page(self):
         page = QWidget()
         page.setObjectName("page")
         col = QVBoxLayout(page)
-        col.setContentsMargins(48, 40, 48, 40)
-        col.addStretch(1)
-        col.addWidget(label("Add a game you ripped", "title"))
-        col.addWidget(label(
-            "Choose the disc image (.iso), the package file, or the folder that holds default.xex. "
-            "You can also drop it on this window. Your game files are only read, never changed.", "muted", True))
-        col.addSpacing(14)
-        row = QHBoxLayout()
-        add = QPushButton("Add disc image or .xex")
-        add.setObjectName("primary")
-        add.clicked.connect(self.add_file)
-        folder = QPushButton("Add game folder")
-        folder.clicked.connect(self.add_folder)
-        row.addWidget(add)
-        row.addWidget(folder)
-        row.addStretch(1)
-        col.addLayout(row)
-        col.addStretch(2)
+        col.setContentsMargins(36, 26, 26, 16)
+        col.setSpacing(16)
+        head = QHBoxLayout()
+        head.addWidget(label("Library", "title"), 1)
+        self.add_button = QToolButton()
+        self.add_button.setObjectName("primary")
+        self.add_button.setText("Add a game")
+        self.add_button.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.add_button)
+        menu.addAction("Disc image or .xex file", self.add_file)
+        menu.addAction("Folder with default.xex", self.add_folder)
+        self.add_button.setMenu(menu)
+        head.addWidget(self.add_button)
+        col.addLayout(head)
+
+        self.start = QWidget()                 # shown while the library is empty
+        steps = QVBoxLayout(self.start)
+        steps.setContentsMargins(0, 4, 10, 0)
+        steps.setSpacing(12)
+        for number, title, text, extra in (
+            ("1", "Add a game you ripped", "A disc image (.iso), a package file, or the folder that holds default.xex. You can also drop it "
+             "on this window. Your game files are only read, never changed.",
+             (button("Choose a file", self.add_file, "small_primary"), button("Choose a folder", self.add_folder, "small"))),
+            ("2", "Press Recompile", "Xeno360 turns the game's console code into a real PC program. That takes from several minutes to "
+             "over an hour, once for each game.", ()),
+            ("3", "Play", "Choose resolution, frame rate, keys and cheats here, or press F1 in the game.",
+             (button("See which games work", self.show_compat, "small"),))):
+            line = row(title, text, *extra, name="panel", space=18)
+            big = label(number, "title")
+            big.setFixedWidth(34)
+            big.setStyleSheet(f"color: {AMBER};")
+            line.layout().insertWidget(0, big, 0, Qt.AlignTop)
+            steps.addWidget(line)
+        steps.addStretch(1)
+        col.addWidget(self.start, 1)
+
+        inner = QWidget()
+        box = QVBoxLayout(inner)
+        box.setContentsMargins(0, 0, 10, 0)
+        self.cards = Cards()
+        box.addWidget(self.cards)
+        box.addStretch(1)
+        self.shelf = scrolling(inner)
+        col.addWidget(self.shelf, 1)
         return page
 
     def _game_page(self):
         page = QWidget()
         page.setObjectName("page")
         col = QVBoxLayout(page)
-        col.setContentsMargins(36, 28, 36, 16)
+        col.setContentsMargins(36, 14, 36, 14)
+        col.setSpacing(0)
+        back = button("‹  Library", self.show_library, "link", "Back to the library")
+        back.setCursor(Qt.PointingHandCursor)
+        col.addWidget(back, 0, Qt.AlignLeft)
+        col.addSpacing(6)
         head = QHBoxLayout()
+        head.setSpacing(20)
+        self.picture = Picture(118, text=False)
+        self.picture.setFixedWidth(210)
+        head.addWidget(self.picture, 0, Qt.AlignTop)
         names = QVBoxLayout()
+        names.setSpacing(5)
         self.name_label = label("", "title", True)
-        self.info_label = label("", "muted", True)
+        self.info_label = label("", "help", True)
+        self.status = label("", "", True)
         names.addWidget(self.name_label)
         names.addWidget(self.info_label)
+        names.addWidget(self.status)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        names.addWidget(self.bar)
+        names.addStretch(1)
         head.addLayout(names, 1)
         self.main_button = QPushButton("Recompile")
         self.main_button.setObjectName("primary")
@@ -408,6 +386,8 @@ class Window(QMainWindow):
         menu = QMenu(more)
         self.rebuild_action = menu.addAction("Recompile again", self.start_build)
         menu.addAction("Rename", self.rename_game)
+        menu.addAction("Choose a cover picture", self.pick_cover)
+        self.cover_action = menu.addAction("Use the drawn cover", self.drop_cover)
         self.move_action = menu.addAction("Game files have moved", self.relocate_game)
         menu.addAction("Open saves folder", lambda: self.open_path("saves"))
         menu.addAction("Open project folder", lambda: self.open_path("project"))
@@ -417,68 +397,118 @@ class Window(QMainWindow):
         more.setMenu(menu)
         head.addWidget(more, 0, Qt.AlignTop)
         col.addLayout(head)
-        self.status = label("", "muted", True)
-        col.addWidget(self.status)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        col.addWidget(self.bar)
-        col.addSpacing(8)
+        col.addSpacing(10)
+        col.addWidget(self._rating_row())
+        col.addSpacing(4)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setDrawBase(False)
         self.rows: dict[str, OptionRow] = {}
-        for name in PAGES:
-            inner = QWidget()
-            box = QVBoxLayout(inner)
-            box.setContentsMargins(0, 10, 14, 10)
-            box.setSpacing(0)
-            if name == "Detail":
-                box.addWidget(self._preset_row())
-            for option in (o for o in OPTIONS if o.page == name):
-                row = OptionRow(option, self.setting_changed)
-                self.rows[option.id] = row
-                box.addWidget(row)
-            if name == "Controls":
-                self._add_keys(box)
-            if name == "Detail":
-                box.addWidget(self._shader_row())
-            box.addStretch(1)
-            if name == PAGES[-1]:
-                reset = QPushButton("Reset all settings")
-                reset.clicked.connect(self.reset_settings)
-                box.addWidget(reset, 0, Qt.AlignLeft)
-            self.tabs.addTab(scrolling(inner), name)
+        self.tabs.addTab(scrolling(self._settings_tab()), "Settings")
+        self.tabs.addTab(scrolling(self._controls_tab()), "Controls")
+        self.cheats_tab = QWidget()
+        self.cheats_box = QVBoxLayout(self.cheats_tab)
+        self.cheats_box.setContentsMargins(0, 14, 14, 14)
+        self.cheats_box.setSpacing(0)
+        self.tabs.addTab(scrolling(self.cheats_tab), "Cheats")
         self.tabs.addTab(scrolling(self._content_tab()), "Updates and DLC")
-        self.extras = QWidget()
-        self.extras_box = QVBoxLayout(self.extras)
-        self.extras_box.setContentsMargins(0, 10, 14, 10)
-        self.extras_box.setSpacing(0)
-        self.extras_tab = self.tabs.addTab(scrolling(self.extras), "This game")
-        self.tabs.addTab(self._recompile_tab(), "Recompile")
+        self.tabs.addTab(self._recompile_tab(), "Log")
         col.addWidget(self.tabs, 1)
         return page
 
+    def open_tab(self, name: str):
+        self.tabs.setCurrentIndex(next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == name))
+
+    def _rating_row(self):
+        self.rating_buttons, choices = {}, []
+        group = QButtonGroup(self)
+        group.setExclusive(False)
+        for key, name, meaning in compat.RATINGS:
+            choice = button(name, lambda k=key: self.rate(k), "choice", f"This game: {name}")
+            choice.setCheckable(True)
+            choice.setToolTip(meaning)
+            group.addButton(choice)
+            self.rating_buttons[key] = choice
+            choices.append(choice)
+        self.share_button = button("Share it", self.share_rating, "small")
+        self.share_button.setToolTip("Opens a filled-in report on the project's page. Nothing is sent until you press the button there.")
+        self.rating_row = row("How does it run?", "", *choices, self.share_button, name="panel", space=10)
+        return self.rating_row
+
+    def _option_rows(self, box, name):
+        for option in (o for o in OPTIONS if o.page == name):
+            line = OptionRow(option, self.setting_changed)
+            self.rows[option.id] = line
+            box.addWidget(line)
+
+    def _settings_tab(self):
+        inner = QWidget()
+        box = QVBoxLayout(inner)
+        box.setContentsMargins(0, 12, 14, 14)
+        box.setSpacing(0)
+        box.addWidget(self._preset_row())
+        self.headings = {}
+        for name in SETTING_PAGES:
+            title = label(name, "heading")
+            title.setContentsMargins(0, 20, 0, 2)
+            self.headings[name] = title
+            box.addWidget(title)
+            self._option_rows(box, name)
+            if name == "Detail":
+                self.shader_row = self._shader_row()
+                box.addWidget(self.shader_row)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 18, 0, 0)
+        self.all_button = button("Show every setting", self.toggle_all)
+        foot.addWidget(self.all_button)
+        foot.addWidget(button("Reset all settings", self.reset_settings))
+        foot.addStretch(1)
+        box.addLayout(foot)
+        box.addStretch(1)
+        self.all_settings = False
+        return inner
+
+    def toggle_all(self):
+        self.all_settings = not self.all_settings
+        self.show_rows()
+
+    def show_rows(self):
+        """Only the settings this game has, and only the usual ones unless all are asked for."""
+        self.all_button.setText("Show fewer settings" if self.all_settings else "Show every setting")
+        used = set()
+        for line in self.rows.values():
+            option = line.option
+            there = not option.needs or option.needs in self.game.supports
+            shown = there and (self.all_settings or option.id in ESSENTIAL or option.page == "Controls")
+            line.setVisible(shown)
+            used |= {option.page} if shown else set()
+        self.shader_row.setVisible(self.all_settings)
+        for name, title in self.headings.items():
+            title.setVisible(name in used)
+
+    def _controls_tab(self):
+        inner = QWidget()
+        box = QVBoxLayout(inner)
+        box.setContentsMargins(0, 4, 14, 14)
+        box.setSpacing(0)
+        self._option_rows(box, "Controls")
+        self._add_keys(box)
+        box.addStretch(1)
+        return inner
+
     def _preset_row(self):
-        holder = QFrame()
-        holder.setObjectName("row")
-        line = QHBoxLayout(holder)
-        line.setContentsMargins(0, 13, 0, 13)
-        text = QVBoxLayout()
-        text.addWidget(label("Quality preset"))
-        text.addWidget(label("Also sets the render resolution on the Display tab.", "help", True))
-        line.addLayout(text, 1)
         self.preset_group = QButtonGroup(self)
         self.preset_group.setExclusive(False)
         self.preset_buttons = {}
         for name in PRESETS:
-            button = QPushButton(name)
-            button.setObjectName("preset")
-            button.setCheckable(True)
-            button.clicked.connect(lambda _=False, n=name: self.apply_preset(n))
-            self.preset_buttons[name] = button
-            line.addWidget(button)
-        return holder
+            choice = button(name, lambda n=name: self.apply_preset(n), "choice", f"Picture quality: {name}")
+            choice.setCheckable(True)
+            self.preset_buttons[name] = choice
+        line = row("Picture quality", "", *self.preset_buttons.values(), name="panel", space=14)
+        self.preset_help = line.help
+        self.preset_help.show()
+        return line
 
     def _add_keys(self, box):
         head = QHBoxLayout()
@@ -589,7 +619,7 @@ class Window(QMainWindow):
         page = QWidget()
         page.setObjectName("page")
         col = QVBoxLayout(page)
-        col.setContentsMargins(36, 28, 36, 28)
+        col.setContentsMargins(36, 26, 36, 28)
         col.addWidget(label("Setup", "title"))
         col.addWidget(label("Recompiling needs these tools once. Playing a finished game does not.", "muted", True))
         col.addSpacing(10)
@@ -640,40 +670,95 @@ class Window(QMainWindow):
         col.addStretch(1)
         return page
 
+    def _compat_page(self):
+        page = QWidget()
+        page.setObjectName("page")
+        col = QVBoxLayout(page)
+        col.setContentsMargins(36, 26, 26, 14)
+        col.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(label("Compatibility", "title"), 1)
+        self.compat_button = button("Look for new results", self.refresh_compat)
+        head.addWidget(self.compat_button)
+        col.addLayout(head)
+        intro = label("Which games work, best first. Green and amber ones were played with Xeno360. Blue ones have a PC version of their "
+                      "own, made for that single game with the same method: a good sign, but Xeno360 may lack its fixes.", "muted", True)
+        col.addWidget(intro)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.compat_search = QLineEdit()
+        self.compat_search.setPlaceholderText("Search for a game")
+        self.compat_search.setAccessibleName("Search for a game")
+        self.compat_search.setClearButtonEnabled(True)
+        self.compat_search.textChanged.connect(lambda _: self.show_entries())
+        line.addWidget(self.compat_search, 1)
+        self.compat_filters = {}
+        self.compat_filter = "all"
+        for key, name in (("all", "All"), ("players", "Played in Xeno360"), ("port", "PC versions")):
+            choice = button(name, lambda k=key: self.filter_compat(k), "choice")
+            choice.setCheckable(True)
+            choice.setChecked(key == "all")
+            self.compat_filters[key] = choice
+            line.addWidget(choice)
+        col.addLayout(line)
+        self.compat_note = label("", "help", True)
+        col.addWidget(self.compat_note)
+        inner = QWidget()
+        self.compat_box = QVBoxLayout(inner)
+        self.compat_box.setContentsMargins(0, 0, 12, 0)
+        self.compat_box.setSpacing(0)
+        col.addWidget(scrolling(inner), 1)
+        source = button("PC versions from the recompiled-games-list project (CC BY 4.0)",
+                        lambda: QDesktopServices.openUrl(QUrl(compat.PORTS_PAGE)), "link")
+        source.setCursor(Qt.PointingHandCursor)
+        col.addWidget(source, 0, Qt.AlignLeft)
+        return page
+
     # -- library -----------------------------------------------------------------
-    @staticmethod
-    def _tile(name: str) -> QIcon:
-        pix = QPixmap(56, 56)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        hue = sum(ord(c) * (i + 3) for i, c in enumerate(name)) % 360
-        p.setBrush(QColor.fromHsl(hue, 70, 75))
-        p.setPen(Qt.NoPen)
-        p.drawRoundedRect(0, 0, 56, 56, 12, 12)
-        p.setPen(QColor("#ffffff"))
-        font = QFont()
-        font.setPixelSize(26)
-        font.setBold(True)
-        p.setFont(font)
-        p.drawText(pix.rect(), Qt.AlignCenter, (name[:1] or "?").upper())
-        p.end()
-        return QIcon(pix)
+    def cover_of(self, game: Game) -> Path:
+        return game.folder / "cover.png"
+
+    def state_of(self, game: Game) -> tuple[str, str, str]:
+        """What a card says about a game, in which color, and its next step."""
+        if self.building == game.id:
+            return "Recompiling", AMBER, "Show"
+        if game.id in self.running:
+            return "Playing", GREEN, "Show"
+        if game.ready:
+            return (f"Played {time_text(game.played)}" if game.played >= 60 else "Ready to play"), GREEN, "Play"
+        if game.outdated:
+            return "Needs a recompile", AMBER, "Recompile"
+        return "Not recompiled yet", GRAY, "Recompile"
+
+    def show_cards(self):
+        cards = []
+        for game in self.library.games:
+            state, color, action = self.state_of(game)
+
+            def act(g=game, a=action):
+                self.open_game(g.id)
+                if a != "Show":
+                    self.main_action()
+            known = compat.for_game(game, self.library.home)
+            card = Card(game.name, self.cover_of(game), state, color, action, action != "Recompile" or not self.building, act,
+                        (known.label, STATUS_COLORS[known.status]) if known else None)
+            card.opened.connect(lambda g=game: self.open_game(g.id))
+            cards.append(card)
+        self.cards.show_cards(cards)
+        self.start.setVisible(not cards)
+        self.shelf.setVisible(bool(cards))
+
+    def show_library(self):
+        self.show_cards()
+        self.library_nav.setChecked(True)
+        self.pages.setCurrentIndex(LIBRARY)
 
     def refresh_library(self, select: Game | None = None):
-        self.list.blockSignals(True)
-        self.list.clear()
-        for game in self.library.games:
-            item = QListWidgetItem(self._tile(game.name), game.name)
-            item.setData(Qt.UserRole, game.id)
-            self.list.addItem(item)
-        self.list.blockSignals(False)
-        target = select or (self.library.games[0] if self.library.games else None)
-        if target:
-            self.open_game(target.id)
+        if select:
+            self.open_game(select.id)
         else:
             self.game = None
-            self.pages.setCurrentIndex(0)
+            self.show_library()
 
     def find(self, game_id: str) -> Game | None:
         return next((g for g in self.library.games if g.id == game_id), None)
@@ -682,11 +767,8 @@ class Window(QMainWindow):
         self.game = self.find(game_id)
         if not self.game:
             return
-        self.list.blockSignals(True)
-        self.list.setCurrentRow(self.library.games.index(self.game))
-        self.list.blockSignals(False)
         self.load_settings()
-        self.load_extras()
+        self.load_cheats()
         self.load_content()
         self.jobs.blockSignals(True)
         self.jobs.setValue(self.game.jobs or suggested_jobs())
@@ -697,13 +779,16 @@ class Window(QMainWindow):
         self.log_view.setPlainText("\n".join(self.logs.get(self.game.id, [])))
         self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
         self.refresh_game()
-        self.pages.setCurrentIndex(1)
+        self.library_nav.setChecked(True)
+        self.pages.setCurrentIndex(GAME)
 
     def refresh_game(self):
         game = self.game
         if not game:
             return
         self.name_label.setText(game.name)
+        self.picture.show_game(game.name, self.cover_of(game))
+        self.cover_action.setVisible(self.cover_of(game).exists())
         facts = [game.source.kind_label]
         if game.source.disc:
             facts.append(game.source.disc)
@@ -722,10 +807,11 @@ class Window(QMainWindow):
         self.move_action.setEnabled(not busy and not playing and not self.adding)
         self.remove_action.setEnabled(not busy and not playing and not self.adding)
         self.bar.setVisible(busy)
+        self.show_rating()
         text, bad = self.messages.get(game.id, ("", False))
         if not text:
             if game.ready:
-                text = time.strftime("Recompiled %d %B %Y", time.localtime(game.built))
+                text = "Ready to play." + (f" You have played {time_text(game.played)}." if game.played >= 60 else "")
             elif game.outdated and self.tools_ready:
                 text = ("Recompile the game to apply the title update."
                         if game.update and game.built_update != game.update["id"] else
@@ -736,7 +822,7 @@ class Window(QMainWindow):
             else:
                 text = "Not recompiled yet. A full game usually takes from several minutes to over an hour."
         self.status.setText(text)
-        self.status.setObjectName("error" if bad else "muted")
+        self.status.setObjectName("error" if bad else "")
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
 
@@ -807,13 +893,117 @@ class Window(QMainWindow):
     def show_game_log(self):
         self.log_view.setPlainText(self.game.log_tail(400))
         self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
-        self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        self.open_tab("Log")
+
+    def pick_cover(self):
+        path = QFileDialog.getOpenFileName(self, "Choose a picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.webp)")[0]
+        if not path:
+            return
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        picture = reader.read()
+        if picture.isNull() or not picture.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(self.cover_of(self.game)), "PNG"):
+            QMessageBox.warning(self, "That picture cannot be used", "Choose a PNG or JPEG file.")
+            return
+        self.refresh_game()
+
+    def drop_cover(self):
+        self.cover_of(self.game).unlink(missing_ok=True)
+        self.refresh_game()
+
+    # -- how well it runs ----------------------------------------------------------
+    def show_rating(self):
+        game = self.game
+        self.rating_row.setVisible(bool(game.built and game.program.exists()) and self.building != game.id)
+        for key, choice in self.rating_buttons.items():
+            choice.setChecked(key == game.rating)
+        self.share_button.setVisible(bool(game.rating and game.source.title_id))
+        known = compat.for_game(game, self.library.home)
+        others = known and known.source == "players" and not game.rating
+        self.rating_row.help.setText(
+            next((meaning for key, _, meaning in compat.RATINGS if key == game.rating), "")
+            or (f"Known so far: {known.label}." if others else "Your answer goes on the Compatibility page of this launcher."))
+        self.rating_row.help.show()
+
+    def rate(self, key: str):
+        self.game.rating = "" if self.game.rating == key else key
+        self.game.save()
+        self.show_rating()
+
+    def share_rating(self):
+        QDesktopServices.openUrl(QUrl(compat.report_link(self.game)))
+
+    def show_compat(self):
+        self.compat_nav.setChecked(True)
+        self.pages.setCurrentIndex(COMPATIBILITY)
+        self.show_entries()
+        if compat.stale(self.library.home):
+            self.refresh_compat()
+
+    def filter_compat(self, key: str):
+        self.compat_filter = key
+        for name, choice in self.compat_filters.items():
+            choice.setChecked(name == key)
+        self.show_entries()
+
+    def show_entries(self):
+        empty(self.compat_box)
+        text = compat.plain(self.compat_search.text())
+        mine = {compat.plain(n) for g in self.library.games for n in (g.name, g.known.name) if n}
+        titles = {g.source.title_id for g in self.library.games if g.source.title_id}
+        shown = 0
+        for entry in compat.entries(self.library.home, self.library.games):
+            if (text and text not in compat.plain(entry.name)
+                    or self.compat_filter != "all" and (entry.source == "port") != (self.compat_filter == "port")):
+                continue
+            shown += 1
+            notes = [entry.note] if entry.note else []
+            if entry.source == "here":
+                notes.insert(0, "Your own result.")
+            elif entry.source == "players" and entry.reports > 1:
+                notes.append(f"{entry.reports} reports.")
+            badge = Badge(entry.label, STATUS_COLORS[entry.status])
+            controls = [Badge("In your library", GRAY)] if entry.title_id in titles or compat.plain(entry.name) in mine else []
+            if entry.url:
+                controls.append(button("Open its page", lambda u=entry.url: QDesktopServices.openUrl(QUrl(u)), "small", f"Open the page of {entry.name}"))
+            line = row(entry.name, " ".join(notes), *controls, space=10)
+            badge.setFixedWidth(150)
+            badge.setAlignment(Qt.AlignCenter)
+            line.layout().insertWidget(0, badge, 0, Qt.AlignVCenter)
+            self.compat_box.addWidget(line)
+        self.compat_box.addStretch(1)
+        if not self.reading:
+            self.compat_note.setText(f"{shown} games" if shown else "No game with that name is on the list. That says nothing about it: "
+                                     "add it, try it, and share how it runs.")
+
+    def refresh_compat(self):
+        if self.reading:
+            return
+        self.reading = True
+        self.compat_button.setEnabled(False)
+        self.compat_note.setText("Looking for new results")
+
+        def work():
+            try:
+                compat.refresh(self.library.home)
+                self.events.compat.emit("")
+            except Exception as error:
+                self.events.compat.emit(str(error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_compat(self, problem):
+        self.reading = False
+        self.compat_button.setEnabled(True)
+        if self.pages.currentIndex() == COMPATIBILITY:
+            self.show_entries()
+            if problem:
+                self.compat_note.setText("The lists could not be reached, so this is what was known before.")
 
     # -- settings ----------------------------------------------------------------
     def load_settings(self):
         self.settings = self.game.settings
-        for option_id, row in self.rows.items():
-            row.show_value(self.settings.get(option_id))
+        for option_id, line in self.rows.items():
+            line.show_value(self.settings.get(option_id))
         self.show_preset()
         self.show_keys()
         self.show_shaders()
@@ -847,11 +1037,9 @@ class Window(QMainWindow):
         self.open_game(self.game.id)
 
     def show_keys(self):
-        for name, button in self.key_buttons.items():
-            button.show_keys(self.settings.keys(name))
-        for row in self.rows.values():
-            if row.option.needs:
-                row.setVisible(row.option.needs in self.game.supports)
+        for name, control in self.key_buttons.items():
+            control.show_keys(self.settings.keys(name))
+        self.show_rows()
 
     def bind_key(self, name, key):
         self.settings.reload()                 # the menu in the game writes the same file
@@ -883,8 +1071,8 @@ class Window(QMainWindow):
             self.content_box.addWidget(holder)
         self.content_note.setText(note or ("" if entries else "Nothing added yet."))
         busy = self.adding or self.building == game.id or game.id in self.running
-        for button in (self.add_content_button, self.add_content_folder, *self.content_buttons()):
-            button.setEnabled(not busy)
+        for control in (self.add_content_button, self.add_content_folder, *self.content_buttons()):
+            control.setEnabled(not busy)
 
     def content_buttons(self):
         rows = (self.content_box.itemAt(i).widget() for i in range(self.content_box.count()))
@@ -906,7 +1094,7 @@ class Window(QMainWindow):
         items = content.find(paths)
         title = self.game.source.title_id
         fitting = [i for i in items if i.title_id == title or not title or not i.title_id.strip("0")]
-        self.tabs.setCurrentIndex(next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == "Updates and DLC"))
+        self.open_tab("Updates and DLC")
         if not fitting:
             others = sorted({i.title_id for i in items})
             self.load_content(f"Those files are for another game (title ID {', '.join(others)}). This game is {title}." if others else
@@ -933,7 +1121,7 @@ class Window(QMainWindow):
         self.messages.pop(game_id, None)
         if self.game and self.game.id == game_id:
             self.load_settings()
-            self.load_extras()
+            self.load_cheats()
             self.load_content(message)
         elif failed:
             self.say(game_id, message, True)
@@ -956,20 +1144,105 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "It could not be removed", str(error))
         self.open_game(game.id)
 
-    def load_extras(self):
-        """The switches that exist only for the selected game."""
-        while self.extras_box.count():
-            widget = self.extras_box.takeAt(0).widget()
-            if widget:
-                widget.deleteLater()
-        game = self.game
-        for patch in game.known.patches:
-            row = OptionRow(Option(patch.id, "", patch.label, patch.help, (), kind="toggle"),
-                            lambda key, value, g=game: self.extra_changed(g, key, value))
-            row.show_value(game.patch_on(patch))
-            self.extras_box.addWidget(row)
-        self.extras_box.addStretch(1)
-        self.tabs.setTabVisible(self.extras_tab, bool(game.known.patches))
+    # -- cheats ------------------------------------------------------------------
+    def load_cheats(self, problem=""):
+        """The switches of the selected game: the launcher's own, those of its fixes, and community patches."""
+        box, game = self.cheats_box, self.game
+        empty(box)
+        items, file = cheats.switches(game), community.file_for(game)
+        starting = [p for p in game.known.patches if not p.sites]
+        busy = self.building == game.id
+        playing = game.id in self.running
+
+        def panel(title, text, *controls):
+            box.addWidget(row(title, text, *controls, name="panel", space=14))
+            box.addSpacing(10)
+        if problem:
+            panel("The community patches could not be loaded", problem)
+        if game.needs_cheats and not busy:
+            recompile = button("Recompile", self.start_build, "small_primary")
+            recompile.setEnabled(not self.building and not playing)
+            panel("Recompile once to add these", "You can go on playing without them until then.", recompile)
+        elif playing and items:
+            panel("Press F1 in the game", "Its Cheats page changes all of this while you play. What you change here now counts from the next start.")
+        elif game.built_switches:
+            panel("Switch these on here, or press F1 while you play", "Everything can be changed at any time. Cheats can break a scripted "
+                  "scene, so keep a save from before.", button("Turn everything off", self.clear_cheats, "small"))
+        group = ""
+        values = game.switch_values() if items else {}
+        for item in items:
+            if item.group != group:
+                group = item.group
+                self._cheat_heading(group)
+            box.addWidget(self._cheat_row(game, item, values))
+        if starting:
+            if group != "This game":
+                self._cheat_heading("This game")
+            for patch in starting:
+                line = OptionRow(Option(patch.id, "", patch.label, f"{patch.help} Counts from the next start.", (), kind="toggle"),
+                                 lambda key, value, g=game: self.extra_changed(g, key, value))
+                line.show_value(game.patch_on(patch))
+                box.addWidget(line)
+        if file:
+            box.addSpacing(18)
+            stored = community.stored(game).exists()
+            fetch = button("Look for new ones" if stored else "Get them", self.fetch_patches, "small" if stored else "small_primary")
+            fetch.setEnabled(not self.fetching and not busy)
+            controls = [button("Remove", self.drop_patches, "small", "Remove the community patches"), fetch] if stored else [fetch]
+            controls[0].setEnabled(not busy)
+            panel("Community patches" if stored else "There are community patches for this disc",
+                  "Cheats, frame rate and picture changes that players of the Xenia emulator made. Xeno360 downloads them from "
+                  "github.com/xenia-canary/game-patches and converts what it can. They were not tested with recompiled games.", *controls)
+        elif not items and not starting:
+            panel("No cheats for this game yet", "Xeno360 has cheats of its own for World at War and Modern Warfare 3, and can convert "
+                  "community patches for more than 400 other discs. There is nothing for this one"
+                  + (" while a title update is installed." if game.update else "."))
+        box.addStretch(1)
+
+    def _cheat_heading(self, text):
+        title = label(text, "heading")
+        title.setContentsMargins(0, 12, 0, 2)
+        self.cheats_box.addWidget(title)
+
+    def _cheat_row(self, game, item, values):
+        if item.id in game.left_out:
+            line = row(item.label, f"Does not work here: {game.left_out[item.id]}.")
+            line.title.setObjectName("muted")
+            return line
+        if item.kind == "button":
+            return row(item.label, item.help, label("In the F1 menu", "help"))
+        if item.kind == "slider":
+            line = OptionRow(Option(item.id, "", item.label, item.help, (), kind="slider", span=item.span),
+                             lambda key, value: game.set_switch(key, value), item.unit, 0 if item.span[2] >= 1 else 2)
+        else:
+            line = OptionRow(Option(item.id, "", item.label, item.help, (), kind="toggle"), lambda key, value: game.set_switch(key, value))
+        line.show_value(values.get(item.id, item.normal))
+        return line
+
+    def clear_cheats(self):
+        self.game.clear_switches()
+        self.load_cheats()
+
+    def fetch_patches(self):
+        game, self.fetching = self.game, True
+        self.load_cheats()
+
+        def work():
+            try:
+                community.fetch(game)
+                self.events.patches.emit(game.id, "")
+            except Exception as error:
+                self.events.patches.emit(game.id, str(error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_patches(self, game_id, problem):
+        self.fetching = False
+        if self.game and self.game.id == game_id:
+            self.load_cheats(problem)
+
+    def drop_patches(self):
+        community.stored(self.game).unlink(missing_ok=True)
+        self.load_cheats()
 
     @staticmethod
     def extra_changed(game, key, value):
@@ -978,8 +1251,12 @@ class Window(QMainWindow):
 
     def show_preset(self):
         current = self.settings.preset()
-        for name, button in self.preset_buttons.items():
-            button.setChecked(name == current)
+        for name, choice in self.preset_buttons.items():
+            choice.setChecked(name == current)
+        self.preset_help.setText({
+            "Low": "The console's resolution with less detail, for slow graphics cards.", "Original": "As on the console, in 720p.",
+            "High": "1440p with sharper textures and smooth edges.", "Ultra": "4K with the best of everything. Needs a strong graphics card.",
+        }.get(current, "Choose one for a quick start, or set everything below yourself."))
 
     def setting_changed(self, option_id, value):
         self.settings.reload()                 # the menu in the game writes the same file
@@ -1028,7 +1305,7 @@ class Window(QMainWindow):
         self.messages.pop(game.id, None)
         self.log_view.clear()
         self.load_content()
-        self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        self.load_cheats()
         self.bar.setRange(0, 0)
         e, key = self.events, game.id
         self.builder = Builder(game, self.tools, lambda s: e.log.emit(key, s), lambda i, s: e.step.emit(key, i, s),
@@ -1047,6 +1324,10 @@ class Window(QMainWindow):
                 e.built.emit(key, "failed", f"Something unexpected went wrong: {error}")
         threading.Thread(target=work, daemon=True).start()
         self.refresh_game()
+
+    def refresh_cards(self):
+        if self.pages.currentIndex() == LIBRARY:
+            self.show_cards()
 
     def free_program(self, game) -> bool:
         """Offers to close a copy that was left running. Returns False when it should stay open."""
@@ -1082,8 +1363,10 @@ class Window(QMainWindow):
     def on_built(self, game_id, result, message):
         self.building, self.builder = "", None
         self.say(game_id, message, result == "failed")
+        self.refresh_cards()
         if self.game and self.game.id == game_id:
             self.load_settings()               # a recompile can find that the mouse can aim directly
+            self.load_cheats()
             self.load_content()
 
     # -- playing ----------------------------------------------------------------------
@@ -1112,6 +1395,7 @@ class Window(QMainWindow):
         threading.Thread(target=wait, daemon=True).start()
         self.refresh_game()
         self.load_content()
+        self.load_cheats()
         self.show_shaders()
 
     def on_exited(self, game_id, code, seconds):
@@ -1119,26 +1403,30 @@ class Window(QMainWindow):
         game = self.find(game_id)
         if not game:
             return
+        game.played += seconds
+        game.save()
         reason = game.learn_from_crash() if code else ""
         reason = reason or (game.crash_reason() if code or seconds < 60 else "")
         if self.game is game:
             self.load_content()
-            self.load_settings()               # the in-game F4 menu and the lines above can change them
+            self.load_settings()               # the in-game menus and the lines above can change them
+            self.load_cheats()
         if code or reason:                     # the runtime reports 0 when a game closes itself
             self.logs[game_id] = game.log_tail(200).splitlines()
             if self.game is game:
                 self.log_view.setPlainText("\n".join(self.logs[game_id]))
                 self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
-                self.tabs.setCurrentIndex(self.tabs.count() - 1)
+                self.open_tab("Log")
             self.say(game_id, reason or f"The game stopped with an error (code {code}) after "
                               f"{seconds:.0f} seconds. The end of its log is below.", True)
         else:
             self.say(game_id, "")
+        self.refresh_cards()
 
     # -- setup -------------------------------------------------------------------------
     def show_setup(self):
-        self.list.clearSelection()
-        self.pages.setCurrentIndex(2)
+        self.setup_nav.setChecked(True)
+        self.pages.setCurrentIndex(SETUP)
 
     def check_tools(self):
         self.recheck_button.setEnabled(False)
@@ -1167,7 +1455,8 @@ class Window(QMainWindow):
         self.install_button.setEnabled(True)
         self.recheck_button.setEnabled(True)
         self.setup_note.setText("Everything is ready." if self.tools_ready else "")
-        self.setup_button.setText("Setup: ready" if self.tools_ready else "Setup: needs attention")
+        self.setup_nav.show_note("" if self.tools_ready else AMBER)
+        self.setup_nav.setAccessibleName("Setup" if self.tools_ready else "Setup, needs attention")
         if not self.tools_ready and not self.library.games and not self.setup_shown:
             self.show_setup()                      # a new PC needs this first
         self.setup_shown = True
@@ -1426,13 +1715,19 @@ class Window(QMainWindow):
         event.accept()
 
 
+def time_text(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{minutes // 60} hour{'s' if minutes >= 120 else ''}" + (f" {minutes % 60} min" if minutes % 60 else "")
+
+
 def make_app() -> QApplication:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Xeno360")
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "icon.png")))
     app.setStyle("Fusion")
-    check = (Path(__file__).parent / "check.svg").as_posix()
-    app.setStyleSheet(STYLE.replace("CHECK", check))
+    app.setStyleSheet(sheet())
     return app
 
 
