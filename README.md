@@ -146,11 +146,25 @@ A game you recompiled with an older launcher needs one more recompile to get thi
 
 ## Keyboard and mouse
 
+**World at War and Modern Warfare 3** play like their PC versions. The console versions still hold the PC's own keyboard and
+mouse code, which nothing used there, and Xeno360 feeds it:
+
+- **Menus** have a mouse pointer. Lines light up under it, a click chooses, and the wheel scrolls. Escape goes back.
+- **Keys** are the PC version's own actions, with separate keys for reload and use, lean, crouch and prone, the wheel and 1 and 2
+  for weapons, and more. The Controls tab and the F1 menu have the whole list, and every key can be changed.
+- **Aiming** goes through the PC's own mouse code, so sensitivity has the same numbers (5 is its default), and scopes and mounted
+  guns slow the mouse as they do there.
+- **Messages** name the key, such as "Press F", while you use the keyboard. The button pictures in the menus stay.
+
+It is on from the start, and a controller works at any moment without changing anything. A game needs one recompile for it.
+
+**Every other game** uses the way below.
+
 Turn on **Play with keyboard and mouse** on the Controls tab. Every button of the controller has a key there that you
 can change. A controller keeps working at the same time.
 
-In Call of Duty games of that generation, the launcher looks for the function that turns the view and adds the mouse to
-it directly, so the view turns exactly as far as you move the mouse. It has been found in World at War and Modern Warfare 3.
+In other Call of Duty games of that generation, the launcher looks for the function that turns the view and adds the mouse to
+it directly, so the view turns exactly as far as you move the mouse.
 In vehicles and on some mounted guns the game may only listen to the stick: set **Mouse aiming** to **Right stick** there.
 In every other game the mouse always acts as the right stick. The games still show controller buttons on screen.
 

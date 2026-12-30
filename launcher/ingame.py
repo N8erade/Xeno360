@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 
-from .settings import KEYS, OPTIONS, PAGES, PRESETS, BY_ID
+from . import pcinput
+from .settings import KEYS, OPTIONS, PAGES, PC_KEYS, PRESETS, BY_ID
 
 # In the game these exist from the start or not at all, so the menu can only show their value.
 SKIP = {"menu_key"}
@@ -27,22 +28,23 @@ def _list(items) -> str:
 def source(name: str, supports: set[str]) -> str:
     rows = []
     for option in OPTIONS:
-        if option.id in SKIP or option.needs and option.needs not in supports:
+        if option.id in SKIP or not option.fits(supports):
             continue
         low, high, _ = option.span
         choices = ", ".join(f"{{{_quote(text)}, {_list(option.values(value))}}}" for text, value in option.choices)
         kind = {"toggle": "Kind::kToggle", "slider": "Kind::kSlider"}.get(option.kind, "Kind::kChoice")
         rows.append(f"      {{{_quote(option.page)}, {_quote(option.label)}, {_quote(option.help)}, {_list(option.keys)}, {kind}, "
-                    f"{{{choices}}}, {float(low)}f, {float(high)}f, {str(option.percent).lower()}}},")
+                    f"{{{choices}}}, {float(low)}f, {float(high)}f, {str(option.percent).lower()}, {_quote(option.unit)}}},")
     presets = []
     for preset, values in PRESETS.items():
         pairs = [f"{{{_quote(key)}, {_quote(_text(v))}}}" for option_id, value in values.items()
                  for key, v in zip(BY_ID[option_id].keys, BY_ID[option_id].values(value))]
         presets.append(f"      {{{_quote(preset)}, {{{', '.join(pairs)}}}}},")
-    keys = [f"      {{{_quote('hid.' + key)}, {_quote(use)}, {_quote(button)}, {_quote(default)}}}," for key, use, button, default in KEYS]
+    keys = [f"      {{{_quote(key if '.' in key else 'hid.' + key)}, {_quote(use)}, {_quote(button)}, {_quote(default)}}},"
+            for key, use, button, default in (PC_KEYS if "pc" in supports else KEYS)]
     text = SOURCE
     for mark, value in (("PAGES", _list(PAGES)), ("OPTIONS", "\n".join(rows)), ("PRESETS", "\n".join(presets)),
-                        ("KEYS", "\n".join(keys)), ("NAME", _quote(name))):
+                        ("KEYS", "\n".join(keys)), ("NAME", _quote(name)), ("WHEEL", "true" if "pc" in supports else "false"), ("PC_KEYS", pcinput.declarations()), ("PC_GETTERS", pcinput.getters())):
         text = text.replace(f"@{mark}@", value)
     return text
 
@@ -144,6 +146,7 @@ struct Row {
   std::vector<Choice> choices;
   float low, high;
   bool percent;
+  const char* unit;
 };
 
 struct Preset {
@@ -209,6 +212,7 @@ constexpr KeyName kKeys[] = {
 constexpr KeyName kMouse[] = {
     {ImGuiKey_None, "LMB", "Left mouse"}, {ImGuiKey_None, "RMB", "Right mouse"}, {ImGuiKey_None, "MMB", "Middle mouse"},
     {ImGuiKey_None, "Mouse4", "Mouse back"}, {ImGuiKey_None, "Mouse5", "Mouse forward"},
+    {ImGuiKey_None, "WheelUp", "Wheel up"}, {ImGuiKey_None, "WheelDown", "Wheel down"},
 };
 
 std::string PressedKey() {
@@ -216,6 +220,9 @@ std::string PressedKey() {
     if (ImGui::IsMouseClicked(button)) {
       return kMouse[button].name;
     }
+  }
+  if (@WHEEL@ && ImGui::GetIO().MouseWheel != 0.0f) {
+    return ImGui::GetIO().MouseWheel > 0.0f ? "WheelUp" : "WheelDown";
   }
   for (const KeyName& key : kKeys) {
     if (ImGui::IsKeyPressed(key.key, false)) {
@@ -284,6 +291,10 @@ class LauncherSettings final : public rex::SettingOwner {
   REX_SETTING(bool, adaptive_sync, false, "The monitor uses G-Sync or FreeSync");
   REX_SETTING(f64, frame_cap, 0.0, "Most frames per second, 0 for no cap", rex::Range{0.0, 1000.0});
   REX_SETTING(std::string, picture_shape, "auto", "The shape of the picture, W:H, or auto for the shape of the screen", rex::kRequiresRestart);
+  REX_SETTING(bool, pc_input, true, "Keyboard and mouse as in the PC version");
+  REX_SETTING(f64, pc_sensitivity, 5.0, "Mouse sensitivity of the PC version", rex::Range{0.01, 100.0});
+  REX_SETTING(bool, pc_hints, true, "Keys instead of buttons in the game's messages");
+@PC_KEYS@
   REX_SETTING(bool, pad_speaker, true, "Sounds from the speaker of a PS5 controller");
   REX_SETTING(f64, pad_volume, 0.8, "Volume of that speaker", rex::Range{0.0, 1.0});
   REX_SETTING(bool, pad_triggers, true, "The triggers of a PS5 controller push back");
@@ -572,7 +583,7 @@ class Menu final : public rex::ui::DialogBase {
     if (row.kind == Kind::kSlider) {
       const float factor = row.percent ? 100.0f : 1.0f;
       float value = static_cast<float>(Number(current).value_or(row.low)) * factor;
-      if (ImGui::SliderFloat("##value", &value, row.low * factor, row.high * factor, row.percent ? "%.0f%%" : "%.2f\u00D7",
+      if (ImGui::SliderFloat("##value", &value, row.low * factor, row.high * factor, (row.percent ? "%.0f%%" : std::string("%.2f") + row.unit).c_str(),
                              ImGuiSliderFlags_AlwaysClamp)) {
         for (const char* name : row.names) {
           Write(name, std::to_string(value / factor));
@@ -721,6 +732,30 @@ bool LauncherInvertsMouse() {
   return Settings().mouse_invert.Get();
 }
 
+bool LauncherPcInput() {
+  return Settings().pc_input.Get();
+}
+
+bool LauncherPcHints() {
+  return Settings().pc_hints.Get();
+}
+
+double LauncherPcSensitivity() {
+  return Settings().pc_sensitivity.Get();
+}
+
+@PC_GETTERS@
+std::string LauncherKeyShown(const std::string& key) {
+  return ShownKeys(key);
+}
+
+static std::atomic<double> shown_shape{16.0 / 9.0};
+
+double LauncherShownShape() {
+  const auto found = REX_SETTINGS().Find("gpu.xenos.present_letterbox");
+  return found && *found && (*found)->GetText() == "false" ? 0.0 : shown_shape.load();
+}
+
 // The shape the game shall draw in, and the runtime shall show. `own` is the one of the TV it asked for.
 double LauncherPictureShape(double own) {
   double width = 0.0, height = 0.0;
@@ -752,6 +787,7 @@ double LauncherPictureShape(double own) {
     LauncherNote("Launcher picture: the runtime cannot show another shape: " + status.error().message);
     return own;
   }
+  shown_shape = shape;
   LauncherNote("Launcher picture: " + std::to_string(shape) + " to 1" + (shape == own ? ", as on the console" : ""));
   return shape;
 }

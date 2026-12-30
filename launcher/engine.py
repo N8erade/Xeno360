@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from . import pacing, wide
+from . import pacing, pcinput, wide
 from .repairs import COMMENT, FUNCTION
 
 IMMEDIATE = {"lis", "addis", "addi", "ori", "lwz", "lwzu", "lfs", "lfd", "lbz", "lhz", "stw", "stfs", "stb", "sth"}
@@ -119,7 +119,7 @@ def scan(generated: Path, wanted: dict[str, str]) -> dict:
     names = {print_: address for address, print_ in wanted.items()}
     hits: dict[str, list[str]] = {}
     aims, small, presents, commands, windows = [], {}, [], [], []
-    engine = Engine()
+    engine, parts = Engine(), {}
     for address, lines in functions(generated):
         shape = fingerprint(lines)
         if name := names.get(shape):
@@ -131,6 +131,8 @@ def scan(generated: Path, wanted: dict[str, str]) -> dict:
         elif shape in wide.WINDOWS:
             windows.append({"function": address, "record": wide.place(lines), "shape": wide.WINDOWS[shape]})
         engine.read(address, lines, shape)
+        for part in pcinput.name(shape, lines):
+            parts.setdefault(part, []).append((address, lines))
         if len(lines) < 400:
             small[address] = lines
         if 25 < len(lines) < 80 and (found := _aim(lines)):
@@ -146,6 +148,8 @@ def scan(generated: Path, wanted: dict[str, str]) -> dict:
         result["cod"] = engine.found()
         if result["cod"] and len(engine.events) == 1:
             result["events"] = engine.events[0]
+    if found := pcinput.locate(parts):
+        result["pc"] = found
     if len(windows) == 1 and windows[0]["record"]:
         result["wide"] = windows[0]
     return result

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .gamefiles import GameFileError, GameSource, identify
 from .known_games import KNOWN, CodEngine, KnownGame, lookup, patch_manifest, patch_source
-from . import cheats, community, engine, ingame, pacing, pad, repairs, shaders, wide
+from . import cheats, community, engine, ingame, pacing, pad, pcinput, repairs, shaders, wide
 from .settings import SettingsFile
 from .toolchain import NO_WINDOW, PLATFORM, SDK_VERSION, WINDOWS, Cancelled, Toolchain
 
@@ -157,14 +157,20 @@ class Game:
 
     @property
     def supports(self) -> set[str]:
-        """What the launcher found in this game's code: aim, pacing, wide, weapon."""
+        """What the launcher found in this game's code: aim, pacing, wide, weapon, pc."""
         return {kind for kind in ("aim", "pacing", "wide") if self.repairs.get(kind)} | ({"weapon"} if self.has_weapon else set()) | (
+            {"pc"} if self.has_pc_input else {"no pc"}) | (
             {f"no {kind}" for kind in ("pacing", "wide") if not self.repairs.get(kind)})
 
     @property
     def has_weapon(self) -> bool:
         """The game tells what the player's weapon does, for the PS5 controller."""
         return bool(self.repairs.get("events") and self.repairs.get("pacing") and self.cod and self.cod.events)
+
+    @property
+    def has_pc_input(self) -> bool:
+        """The PC version's own keyboard and mouse code is in the game and was found. See pcinput.py."""
+        return bool(self.repairs.get("pc") and self.repairs.get("pacing"))
 
     @property
     def picture(self) -> Path:
@@ -360,6 +366,8 @@ class Game:
             f"--app.log_root={self.folder / 'logs'}",
             f"--app.cache_root={shaders.place(self)}",
         ]
+        if self.has_pc_input:                           # the runtime's own way would press buttons at the same time
+            command.append("--hid.mnk_mode=false")
         if self.source.entry.lower() != "default.xex":
             command.append(f"--title.entry={self.source.entry}")
         if self.update:
@@ -479,6 +487,8 @@ class Game:
             out += engine.aim_source(aim)
         if self.repairs.get("pacing"):
             out += pacing.source(self.repairs["pacing"])
+        if self.has_pc_input:
+            out += pcinput.source(self.repairs["pc"])
         if self.repairs.get("wide"):
             out += wide.source(self.repairs["wide"])
         return out + (pad.source(self.cod, self.repairs["events"]) if self.has_weapon else pad.NO_SOURCE)
@@ -675,7 +685,7 @@ class Builder:
         generated = game.project / "generated" / "default"
         found = repairs.scan(generated)
         located = engine.scan(generated, {part.address: part.shape for part in game.known.parts})
-        located = {"aim": {}, "pacing": {}, "cod": {}, "events": "", "wide": {}, **located}
+        located = {"aim": {}, "pacing": {}, "cod": {}, "events": "", "wide": {}, "pc": {}, **located}
         for part in game.known.parts:
             if part.address not in located["shapes"] and not game.exact:
                 self.on_log(f"Launcher: the function at {part.address} was not found in this version, so its fix is left out.")
@@ -693,6 +703,8 @@ class Builder:
                 self.on_log("Launcher: found how this game shows its frames, so it can pace them evenly.")
             if located["wide"]:
                 self.on_log("Launcher: found where this game notes the shape of the screen, for ultrawide pictures.")
+            if game.has_pc_input:
+                self.on_log("Launcher: found the PC version's keyboard and mouse code in this game.")
             if game.known.cod:
                 self.on_log("Launcher: found the player in the game's memory, for the cheats." if game.cod else
                             "Launcher: did not find the player in this version of the game, so it has no cheats.")

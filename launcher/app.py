@@ -23,7 +23,7 @@ from .look import (
     scrolling, sheet,
 )
 from .project import STEPS, BuildError, Builder, Game, Library, suggested_jobs
-from .settings import KEYS, OPTIONS, PRESETS, Option
+from .settings import KEYS, OPTIONS, PC_KEYS, PRESETS, Option
 from .toolchain import NO_WINDOW, WINDOWS, Cancelled, Toolchain, installer_command, supported_machine
 
 LIBRARY, GAME, COMPATIBILITY, SETUP = range(4)             # pages of the window
@@ -52,9 +52,9 @@ class Worker(QObject):
 
 
 class OptionRow(QFrame):
-    def __init__(self, option, changed, unit="×", digits=1):
+    def __init__(self, option, changed, unit=None, digits=1):
         super().__init__()
-        self.unit, self.digits = unit, digits
+        self.unit, self.digits = option.unit if unit is None else unit, digits
         self.setObjectName("row")
         self.option, self.changed, self.quiet = option, changed, False
         line = QHBoxLayout(self)
@@ -138,7 +138,7 @@ MOUSE_NAMES = {Qt.LeftButton: "LMB", Qt.RightButton: "RMB", Qt.MiddleButton: "MM
 SHOWN = {"LMB": "Left mouse", "RMB": "Right mouse", "MMB": "Middle mouse", "Mouse4": "Mouse back", "Mouse5": "Mouse forward",
          "LShift": "Left Shift", "RShift": "Right Shift", "LCtrl": "Left Ctrl", "RCtrl": "Right Ctrl", "LAlt": "Left Alt",
          "RAlt": "Right Alt", "Return": "Enter", "Up": "Arrow up", "Down": "Arrow down", "Left": "Arrow left",
-         "Right": "Arrow right"}
+         "Right": "Arrow right", "WheelUp": "Wheel up", "WheelDown": "Wheel down"}
 RIGHT_SIDE = {Qt.Key_Shift: (0x36, 62), Qt.Key_Control: (0x11D, 105), Qt.Key_Alt: (0x138, 108)}   # Windows, Linux
 
 
@@ -157,9 +157,10 @@ def key_name(event) -> str:
 
 class KeyButton(QPushButton):
     """Shows the keys of one controller button. Click it, then press the new key or mouse button."""
-    def __init__(self, picked):
+    def __init__(self, picked, wheel=False):
         super().__init__()
         self.picked, self.waiting, self.keys = picked, False, []
+        self.wheel = wheel
         self.setMinimumWidth(210)
         self.clicked.connect(self._listen)
 
@@ -189,6 +190,13 @@ class KeyButton(QPushButton):
             self._take(MOUSE_NAMES.get(event.button(), ""))
         else:
             super().mousePressEvent(event)
+
+    def wheelEvent(self, event):
+        if self.waiting and self.wheel and event.angleDelta().y():
+            self._take("WheelUp" if event.angleDelta().y() > 0 else "WheelDown")
+            event.accept()
+        else:
+            super().wheelEvent(event)
 
     def focusOutEvent(self, event):
         self.show_keys(self.keys)
@@ -482,11 +490,13 @@ class Window(QMainWindow):
         used = set()
         for line in self.rows.values():
             option = line.option
-            there = not option.needs or option.needs in self.game.supports
+            there = option.fits(self.game.supports)
             shown = there and (self.all_settings or option.id in ESSENTIAL or option.page == "Controls")
             line.setVisible(shown)
             used |= {option.page} if shown else set()
         self.shader_row.setVisible(self.all_settings)
+        for pc, holder in self.key_lists.items():
+            holder.setVisible(pc == ("pc" in self.game.supports))
         for name, title in self.headings.items():
             title.setVisible(name in used)
 
@@ -514,27 +524,40 @@ class Window(QMainWindow):
         return line
 
     def _add_keys(self, box):
+        """Two lists. Games that understand the PC version's commands get those instead of the controller's buttons."""
+        self.key_buttons, self.key_lists = {}, {}
+        for pc, keys, words in (
+                (False, KEYS, "The names on the left fit most shooters. The controller button is what the game really sees."),
+                (True, PC_KEYS, "These are the PC version's own actions and its usual keys. The mouse wheel works too.")):
+            inner = QWidget()
+            col = QVBoxLayout(inner)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(0)
+            self._key_list(col, keys, words, pc)
+            self.key_lists[pc] = inner
+            box.addWidget(inner)
+
+    def _key_list(self, box, keys, words, pc):
         head = QHBoxLayout()
         head.setContentsMargins(0, 22, 0, 6)
         text = QVBoxLayout()
         text.addWidget(label("Keys"))
-        text.addWidget(label("Click a button on the right, then press the key or mouse button you want. The names on the "
-                             "left fit most shooters. The controller button is what the game really sees.", "help", True))
+        text.addWidget(label(f"Click a button on the right, then press the key or mouse button you want. {words}", "help", True))
         head.addLayout(text, 1)
         reset = QPushButton("Reset keys")
-        reset.clicked.connect(self.reset_keys)
+        reset.clicked.connect(lambda: self.reset_keys(pc))
         head.addWidget(reset, 0, Qt.AlignTop)
         box.addLayout(head)
-        self.key_buttons = {}
-        for name, use, button_name, _ in KEYS:
+        for name, use, button_name, _ in keys:
             holder = QFrame()
             holder.setObjectName("row")
             line = QHBoxLayout(holder)
             line.setContentsMargins(0, 7, 0, 7)
             line.addWidget(label(use), 1)
-            line.addWidget(label(button_name, "muted"), 1)
-            button = KeyButton(lambda key, n=name: self.bind_key(n, key))
-            button.setAccessibleName(f"Keys for {use}, {button_name}")
+            if button_name:
+                line.addWidget(label(button_name, "muted"), 1)
+            button = KeyButton(lambda key, n=name: self.bind_key(n, key), pc)
+            button.setAccessibleName(f"Keys for {use}, {button_name}" if button_name else f"Keys for {use}")
             self.key_buttons[name] = button
             line.addWidget(button)
             box.addWidget(holder)
@@ -1076,9 +1099,9 @@ class Window(QMainWindow):
         self.settings.bind(name, key)
         self.show_keys()
 
-    def reset_keys(self):
+    def reset_keys(self, pc=False):
         self.settings.reload()                 # the menu in the game writes the same file
-        self.settings.reset_keys()
+        self.settings.reset_keys(pc)
         self.show_keys()
 
     # -- updates and DLC ---------------------------------------------------------

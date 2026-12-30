@@ -270,7 +270,7 @@ BY_VERSION: dict[tuple[str, str, str], KnownGame] = {
 KNOWN: dict[str, KnownGame] = {
     "74923d01a59be188e58d61f5a8694ebe4f685803": KnownGame(
         name="Call of Duty: Modern Warfare 3",
-        version=4,
+        version=5,
         manifest=("setjmp_address = 0x824C0AF0", "longjmp_address = 0x824C1590"),
         source=MW3_SOURCE,
         settings={"memory": 0},
@@ -279,7 +279,7 @@ KNOWN: dict[str, KnownGame] = {
     ),
     "4344dd3ba37eab7a4f2156c036f7d3a57b460505": KnownGame(
         name="Call of Duty: World at War",
-        version=7,
+        version=8,
         parts=WAW_PARTS,
         patches=WAW_PATCHES,
         settings={"memory": 0},
@@ -294,9 +294,9 @@ NONE = KnownGame("", 0)
 # engine take nearly all of the console's memory at startup, as MW3 does. `cod` is that of the disc here, and
 # engine.locate corrects it from the code of the build at hand.
 BY_TITLE: dict[str, KnownGame] = {
-    "4156081C": KnownGame(name="Call of Duty: World at War", version=5, parts=WAW_PARTS, patches=WAW_PATCHES,
+    "4156081C": KnownGame(name="Call of Duty: World at War", version=6, parts=WAW_PARTS, patches=WAW_PATCHES,
                           settings={"memory": 0}, note=WAW_NOTE, cod=WAW_COD),
-    "415608CB": KnownGame(name="Call of Duty: Modern Warfare 3", version=3, settings={"memory": 0},
+    "415608CB": KnownGame(name="Call of Duty: Modern Warfare 3", version=4, settings={"memory": 0},
                           note="Campaign and Special Ops only. Multiplayer is a separate program on the disc.", cod=MW3_COD),
 }
 

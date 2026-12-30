@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]
 import make_test_xex as maker
 from unittest import mock
 
-from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, pad, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
+from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, pad, pcinput, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
 from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
 from launcher.toolchain import Cancelled, Toolchain
 
@@ -196,19 +196,19 @@ class Content(Base):
             content.install(self.game, content.read(self.write("x", [("a", b"1")], 2, 0x12345678, "Other")), TOOLS)
 
     def test_loose_patch_and_undo(self):
-        self.assertTrue(self.game.known.parts and self.game.known.version == 7)
+        self.assertTrue(self.game.known.parts and self.game.known.version == 8)
         self.game.repairs, self.game.fixes = {"jumps": ["82000000"]}, {"default": {"0x82000000": "bl"}}
         patch = self.box / "default.xexp"
         patch.write_bytes(maker.xexp((self.dir / "default.xex").read_bytes(), 9))
         self.assertEqual(content.install(self.game, content.read(patch), TOOLS), "")
         self.assertEqual((self.game.repairs, self.game.fixes, self.game.update["version"]), ({}, {}, "0.0.0.9"))
-        self.assertEqual(self.game.known.version, 5)              # fixes for the disc's exact code no longer apply
+        self.assertEqual(self.game.known.version, 6)              # fixes for the disc's exact code no longer apply
         self.assertTrue(self.game.known.patches)                  # but the ones that can move do
         self.assertEqual(sorted(p.name for p in self.game.patched.iterdir()), ["default.xex", "default.xexp"])
         self.assertIn(f"--title.game_vfs_overlay={self.game.patched}", self.game.play_command())
         self.assertEqual(Library(self.dir / "home").games[0].update, self.game.update)
         content.remove_update(self.game)
-        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (7, False, 6))
+        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (8, False, 6))
 
     def test_patch_for_another_edition_is_reported(self):
         patch = self.box / "default.xexp"
@@ -769,6 +769,41 @@ class Pictures(Base):
         self.assertEqual((game.cover(), game.play_env()["XENO360_PICTURE"]), (game.picture, str(game.picture)))
 
 
+class PcInput(Base):
+    def test_keys_are_a_list_of_their_own(self):
+        s = settings.SettingsFile(self.dir / "settings.toml")
+        self.assertEqual((s.keys("launcher.key_reload"), s.keys("launcher.key_use"), s.keys("keybind_x")), (["R"], ["F"], ["R", "F"]))
+        s.bind("launcher.key_melee", "F")
+        again = settings.SettingsFile(s.path)
+        self.assertEqual((again.keys("launcher.key_melee"), again.keys("launcher.key_use"), again.keys("keybind_x")), (["F"], [], ["R", "F"]))
+        s.reset_keys(pc=True)
+        self.assertEqual(settings.SettingsFile(s.path).keys("launcher.key_melee"), ["V", "MMB"])
+        self.assertEqual(len({a.id for a in pcinput.ACTIONS}), len(pcinput.ACTIONS))
+        used = [key for a in pcinput.ACTIONS for key in a.keys.split(",") if key]
+        self.assertEqual(len(used), len(set(used)))                    # no key does two things
+
+    def test_settings_follow_the_game(self):
+        with_pc, without = {"pc", "pacing", "aim", "wide"}, {"no pc", "aim", "no pacing", "no wide"}
+        def shown(supports): return {o.id for o in settings.OPTIONS if o.fits(supports)}
+        self.assertLessEqual({"pc_input", "pc_sensitivity", "mouse_invert"}, shown(with_pc))
+        self.assertFalse({"mnk", "mouse", "mouse_mode"} & shown(with_pc))
+        self.assertLessEqual({"mnk", "mouse", "mouse_mode"}, shown(without))
+        self.assertFalse({"pc_input", "pc_sensitivity"} & shown(without))
+        self.assertIn('"launcher.key_lean_left"', ingame.source("x", with_pc))
+        self.assertNotIn('"hid.keybind_x"', ingame.source("x", with_pc))
+        self.assertIn('"hid.keybind_x"', ingame.source("x", without))
+
+    def test_both_forms_are_complete(self):
+        first = {n: f"8200{i:04X}" for i, n in enumerate((*pcinput.SHAPES, "menus", "clock"))}
+        later = {n: f"8200{i:04X}" for i, n in enumerate(pcinput.LATER)}
+        numbers = {"players": 0x84000000, "index": 20, "dx": 1, "dy": 3}
+        for found in ({"form": 1, **first, **numbers}, {"form": 2, **later, **numbers, "menus": 0x83000000, "place": 0x82700000}):
+            source = pcinput.source(found)
+            self.assertNotRegex(source, "@[A-Z_]+@")
+            self.assertIn('{"+leanleft", {"+leanleft"}}', source)
+        self.assertEqual(pcinput.locate({"1 frame": [("82000000", ["blr"])]}), {})
+
+
 class Compatibility(Base):
     def test_reports_are_counted_once_for_each_person(self):
         def issue(who, title):
@@ -994,7 +1029,7 @@ class FullRecompile(Base):
         with mock.patch("launcher.engine.scan", lambda *a: {**real(*a), "aim": {}, "pacing": found}):
             Builder(game, TOOLS, lambda s: None).run()
         self.assertTrue(game.ready)
-        self.assertEqual(game.supports, {"pacing", "no wide"})
+        self.assertEqual(game.supports, {"pacing", "no wide", "no pc"})
 
     def test_cheats_and_community_patches_compile(self):
         place = self.dir / "cheats"

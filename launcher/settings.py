@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import pcinput
+
 
 @dataclass(frozen=True)
 class Option:
@@ -25,7 +27,12 @@ class Option:
     default: Any = None
     span: tuple = (0, 1, 0.05)     # slider minimum, maximum, step
     percent: bool = False
-    needs: str = ""                # what the game has to support: "aim", "pacing", "no pacing", "wide" or "weapon"
+    needs: str = ""                # what the game has to support: "aim", "pacing", "no pacing", "wide", "weapon" or "pc",
+                                   # several with a + between them
+    unit: str = "×"                # after the number of a slider
+
+    def fits(self, supports: set[str]) -> bool:
+        return all(word in supports for word in self.needs.split("+")) if self.needs else True
 
     def values(self, value) -> tuple:
         return value if isinstance(value, tuple) else (value,) * len(self.keys)
@@ -146,13 +153,20 @@ OPTIONS: tuple[Option, ...] = (
 
     # Controls
     Option("mnk", "Controls", "Play with keyboard and mouse",
-           "Uses the keys below. A connected controller keeps working.", ("hid.mnk_mode",), kind="toggle", default=False),
+           "Uses the keys below. A connected controller keeps working.", ("hid.mnk_mode",), kind="toggle", default=False, needs="no pc"),
+    Option("pc_input", "Controls", "Play with keyboard and mouse",
+           "The same as in the PC version: its own keys and mouse aiming, and a pointer in the menus. A connected controller "
+           "keeps working, and you can change between them at any time.", ("launcher.pc_input",), kind="toggle", default=True, needs="pc"),
+    Option("pc_sensitivity", "Controls", "Mouse sensitivity", "The same numbers as in the PC version, which starts with 5.",
+           ("launcher.pc_sensitivity",), kind="slider", default=5.0, span=(0.5, 20.0, 0.5), needs="pc", unit=""),
+    Option("pc_hints", "Controls", "Show keys in the game's messages", "Such as \"Press F\" instead of a controller button, while you use the keyboard.",
+           ("launcher.pc_hints",), kind="toggle", default=True, needs="pc"),
     Option("mouse_mode", "Controls", "Mouse aiming",
            "Direct turns the view exactly as far as you move the mouse, like a PC game. Right stick imitates a controller. "
            "Use it if the mouse does nothing in a vehicle or on a mounted gun.",
-           ("hid.mnk_mouse",), choices=(("Direct", False), ("Right stick", True)), default=True, needs="aim"),
+           ("hid.mnk_mouse",), choices=(("Direct", False), ("Right stick", True)), default=True, needs="aim+no pc"),
     Option("mouse", "Controls", "Mouse sensitivity", "", ("hid.mnk_sensitivity",), kind="slider",
-           default=1.0, span=(0.1, 5.0, 0.1)),
+           default=1.0, span=(0.1, 5.0, 0.1), needs="no pc"),
     Option("mouse_invert", "Controls", "Invert mouse up and down", "", ("launcher.mouse_invert",), kind="toggle",
            default=False, needs="aim"),
     Option("menu_key", "Controls", "Menu in the game", "Press this key while you play to change these settings without leaving the game.",
@@ -205,6 +219,8 @@ KEYS: tuple[tuple[str, str, str, str], ...] = (
     ("keybind_rstick_right", "Look right", "Right stick right", "L"),
 )
 KEY_DEFAULTS = {name: keys for name, _, _, keys in KEYS}
+PC_KEYS = tuple(pcinput.key_settings())          # for games that understand the PC version's own commands
+PC_DEFAULTS = {name: keys for name, _, _, keys in PC_KEYS}
 
 PRESETS: dict[str, dict[str, Any]] = {
     "Low": {"scale": 1, "aniso": 0, "aa": "none", "texmem": (256, 512, 24), "accuracy": "fast"},
@@ -267,20 +283,27 @@ class SettingsFile:
         self.save()
 
     # -- keys ----------------------------------------------------------------
+    @staticmethod
+    def _keys_of(name: str) -> dict[str, str]:
+        """The list a key belongs to. The PC version's keys have the full name of their setting."""
+        return PC_DEFAULTS if name in PC_DEFAULTS else {f"hid.{n}": keys for n, keys in KEY_DEFAULTS.items()}
+
     def keys(self, name: str) -> list[str]:
-        return [k for k in str(self.flat.get(f"hid.{name}", KEY_DEFAULTS[name])).split(",") if k]
+        full = name if "." in name else f"hid.{name}"
+        return [k for k in str(self.flat.get(full, self._keys_of(full)[full])).split(",") if k]
 
     def bind(self, name: str, key: str):
         """Gives a button one key, and takes that key away from any other button."""
-        for other in KEY_DEFAULTS:
-            if other != name and key in (held := self.keys(other)):
-                self.flat[f"hid.{other}"] = ",".join(k for k in held if k != key)
-        self.flat[f"hid.{name}"] = key
+        full = name if "." in name else f"hid.{name}"
+        for other in self._keys_of(full):
+            if other != full and key in (held := self.keys(other)):
+                self.flat[other] = ",".join(k for k in held if k != key)
+        self.flat[full] = key
         self.save()
 
-    def reset_keys(self):
-        for name in KEY_DEFAULTS:
-            self.flat.pop(f"hid.{name}", None)
+    def reset_keys(self, pc=False):
+        for name in PC_DEFAULTS if pc else [f"hid.{n}" for n in KEY_DEFAULTS]:
+            self.flat.pop(name, None)
         self.save()
 
     def apply_preset(self, name: str):
