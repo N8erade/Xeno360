@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import syndicate
+
 
 @dataclass(frozen=True)
 class Patch:
@@ -76,6 +78,7 @@ class KnownGame:
     settings: dict = field(default_factory=dict)
     note: str = ""
     cod: CodEngine | None = None
+    own: object = None                # a module with this game's own features, such as syndicate.py. Only for this exact build
 
 
 # Modern Warfare 3, USA/Europe disc, default.xex 0.0.0.2 (campaign and Special Ops).
@@ -286,6 +289,13 @@ KNOWN: dict[str, KnownGame] = {
         note=WAW_NOTE,
         cod=WAW_COD,
     ),
+    "866bf5405948b11b2e58306f35acb3d67b155e7a": KnownGame(
+        name="Syndicate",
+        version=1,
+        settings={"memory": 0},
+        note="Campaign. The online co-op needed EA's servers, which are gone.",
+        own=syndicate,
+    ),
 }
 NONE = KnownGame("", 0)
 
@@ -310,6 +320,9 @@ def patch_manifest(game: KnownGame) -> str:
     """The TOML that puts the patches of a game into its recompiled code."""
     out = ["# Written by the launcher for this exact game.", "[functions]"]
     out += [f"0x{address} = {{}}" for address in game.functions]
+    for address, name, registers in game.own.HOOKS if game.own else ():
+        names = ", ".join(f'"{register}"' for register in registers)
+        out += ["", "[[midasm_hook]]", f"address = 0x{address:08X}", f'name = "{name}"', f"registers = [{names}]"]
     for patch in game.patches:
         for number, (address, register, _) in enumerate(patch.sites):
             registers = f'"{register}"' if register else ""

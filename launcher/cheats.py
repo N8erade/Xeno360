@@ -88,6 +88,8 @@ KINDS = {"bool": 0, "float": 1, "int": 5}           # the engine's own numbers f
 def in_house(game) -> tuple[Switch, ...]:
     """The launcher's own cheats this game can have. They run once in every frame, so that place must be known.
     Before the first recompile nobody has looked for it, and the list shows what to expect."""
+    if game.own:
+        return game.own.switches()
     cod = game.cod if game.exact or "cod" in game.repairs else game.known.cod
     if not cod or not game.repairs.get("pacing", True):
         return ()

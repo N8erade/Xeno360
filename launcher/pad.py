@@ -88,7 +88,8 @@ using Milliseconds = std::chrono::milliseconds;
 constexpr int kRate = 48000;
 constexpr float kTau = 6.2831853f;
 
-enum What { kDry, kReload, kReloadEmpty, kShell, kShot, kLastShot, kBolt, kTest };
+// The last three are for a game that shows only the steps of a reload, at the moment they happen.
+enum What { kDry, kReload, kReloadEmpty, kShell, kShot, kLastShot, kBolt, kTest, kMagazineOut, kMagazineIn, kMagazineInEmpty };
 
 // -- sounds. Metal parts ring at a few frequencies and die away quickly, and parts that slide make noise. ---------
 struct Ring {
@@ -369,6 +370,18 @@ class Pad {
         Later(now, length * 0.55, sounds_.magazine_in);
         if (event.what == kReloadEmpty) {
           Later(now, length * 0.80, sounds_.bolt);
+        }
+        empty_ = false;
+        break;
+      case kMagazineOut:
+        Later(now, std::clamp(event.milliseconds, 0, 2000), sounds_.magazine_out);
+        break;
+      case kMagazineIn:
+      case kMagazineInEmpty:
+        due_.clear();
+        Later(now, 0, sounds_.magazine_in);
+        if (event.what == kMagazineInEmpty) {
+          Later(now, 260, sounds_.bolt);
         }
         empty_ = false;
         break;

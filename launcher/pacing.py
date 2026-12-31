@@ -257,9 +257,7 @@ SOURCE = """
 #include <rex/ppc/hook.h>
 #include <rex/ui/ui_system.h>
 @GOVERNOR@
-REX_EXTERN(__imp__sub_@PRESENT@);
-REX_EXTERN(__imp__sub_@COMMANDS@);
-double LauncherScreenRate(void* window);       // in launcher_system.cpp
+@HEAD@double LauncherScreenRate(void* window);       // in launcher_system.cpp
 void LauncherTuneProcess();
 void LauncherWatchPlayer(u8* base);            // below, for the controller
 bool LauncherPacing();                         // in launcher_menu.cpp
@@ -274,67 +272,9 @@ using Clock = std::chrono::steady_clock;
 
 double Seconds(Clock::duration time) { return std::chrono::duration<double>(time).count(); }
 
-// Sends one command to the game. The text goes into unused guest stack, far enough below the caller to be safe.
-void Command(PPCContext& ctx, u8* base, std::string_view text) {
-  const u32 stack = ctx.r1.u32;
-  const u32 place = (stack - 0x800) & ~u32{15};
-  for (u32 i = 0; i < text.size(); ++i) {
-    REX_STORE_U8(place + i, static_cast<u8>(text[i]));
-  }
-  REX_STORE_U8(place + static_cast<u32>(text.size()), 0);
-  const PPCContext saved = ctx;
-  ctx.r1.u64 = (stack - 0xA00) & ~u32{15};
-  ctx.r3.u64 = 0;
-  ctx.r4.u64 = place;
-  __imp__sub_@COMMANDS@(ctx, base);
-  ctx = saved;
-}
-
-class Pacer {
+@COMMAND@class Pacer {
  public:
-  // Before the game hands over a frame.
-  void Before(PPCContext& ctx, u8* base) {
-    const Clock::time_point now = Clock::now();
-    const u32 interval = ctx.r3.u32 + @INTERVAL@u;
-    const bool on = LauncherPacing();
-    LauncherCheatsFrame(&ctx, base, [](void* context, u8* memory, const char* text) {
-      Command(*static_cast<PPCContext*>(context), memory, text);
-    });
-    LauncherWatchPlayer(base);
-    if (frames_++ == 0) {
-      first_ = now;
-    }
-    if (on) {
-      if (!active_) {
-        own_interval_ = REX_LOAD_U32(interval);
-        active_ = true;
-        next_command_ = std::max(now, first_ + std::chrono::seconds(8));
-      }
-      REX_STORE_U32(interval, 0x80000000u);    // show a frame as soon as it is drawn, not at the TV's next refresh
-      // The game's own limiter, and its counting of refreshes. Its command queue has to exist first, and the
-      // logos are shown before that.
-      if (now >= next_command_ && frames_ > 120) {
-        commanded_ = true;
-        Command(ctx, base, "com_maxfps 0\\n");
-        Command(ctx, base, "r_vsync 0\\n");
-        next_command_ = now + std::chrono::seconds(30);          // a profile that loads later can set them again
-      }
-    } else if (active_) {
-      REX_STORE_U32(interval, own_interval_);
-      if (commanded_) {
-        Command(ctx, base, "reset com_maxfps\\n");
-        Command(ctx, base, "reset r_vsync\\n");
-        commanded_ = false;
-      }
-      active_ = false;
-    }
-    if (tunes_ < 3 && now >= next_tune_) {     // the first shader threads end once the saved shaders are loaded
-      LauncherTuneProcess();
-      next_tune_ = now + std::chrono::seconds(20);
-      ++tunes_;
-    }
-  }
-
+@BEFORE@
   // After it. Returns when the game may start on the next frame.
   void After() {
     rex::gpu::IGraphicsSystem* graphics = REX_GRAPHICS();
@@ -435,7 +375,76 @@ class Pacer {
 
 }  // namespace launcher_pacing
 
-REX_HOOK_RAW(sub_@PRESENT@) {
+@HOOK@"""
+
+
+HEAD = """REX_EXTERN(__imp__sub_@PRESENT@);
+REX_EXTERN(__imp__sub_@COMMANDS@);
+"""
+
+COMMAND = """// Sends one command to the game. The text goes into unused guest stack, far enough below the caller to be safe.
+void Command(PPCContext& ctx, u8* base, std::string_view text) {
+  const u32 stack = ctx.r1.u32;
+  const u32 place = (stack - 0x800) & ~u32{15};
+  for (u32 i = 0; i < text.size(); ++i) {
+    REX_STORE_U8(place + i, static_cast<u8>(text[i]));
+  }
+  REX_STORE_U8(place + static_cast<u32>(text.size()), 0);
+  const PPCContext saved = ctx;
+  ctx.r1.u64 = (stack - 0xA00) & ~u32{15};
+  ctx.r3.u64 = 0;
+  ctx.r4.u64 = place;
+  __imp__sub_@COMMANDS@(ctx, base);
+  ctx = saved;
+}
+
+"""
+
+BEFORE = """  // Before the game hands over a frame.
+  void Before(PPCContext& ctx, u8* base) {
+    const Clock::time_point now = Clock::now();
+    const u32 interval = ctx.r3.u32 + @INTERVAL@u;
+    const bool on = LauncherPacing();
+    LauncherCheatsFrame(&ctx, base, [](void* context, u8* memory, const char* text) {
+      Command(*static_cast<PPCContext*>(context), memory, text);
+    });
+    LauncherWatchPlayer(base);
+    if (frames_++ == 0) {
+      first_ = now;
+    }
+    if (on) {
+      if (!active_) {
+        own_interval_ = REX_LOAD_U32(interval);
+        active_ = true;
+        next_command_ = std::max(now, first_ + std::chrono::seconds(8));
+      }
+      REX_STORE_U32(interval, 0x80000000u);    // show a frame as soon as it is drawn, not at the TV's next refresh
+      // The game's own limiter, and its counting of refreshes. Its command queue has to exist first, and the
+      // logos are shown before that.
+      if (now >= next_command_ && frames_ > 120) {
+        commanded_ = true;
+        Command(ctx, base, "com_maxfps 0\\n");
+        Command(ctx, base, "r_vsync 0\\n");
+        next_command_ = now + std::chrono::seconds(30);          // a profile that loads later can set them again
+      }
+    } else if (active_) {
+      REX_STORE_U32(interval, own_interval_);
+      if (commanded_) {
+        Command(ctx, base, "reset com_maxfps\\n");
+        Command(ctx, base, "reset r_vsync\\n");
+        commanded_ = false;
+      }
+      active_ = false;
+    }
+    if (tunes_ < 3 && now >= next_tune_) {     // the first shader threads end once the saved shaders are loaded
+      LauncherTuneProcess();
+      next_tune_ = now + std::chrono::seconds(20);
+      ++tunes_;
+    }
+  }
+"""
+
+HOOK = """REX_HOOK_RAW(sub_@PRESENT@) {
   static launcher_pacing::Pacer pacer;
   static std::mutex one_at_a_time;             // loading screens show their frames from another thread
   std::unique_lock lock(one_at_a_time, std::try_to_lock);
@@ -450,8 +459,10 @@ REX_HOOK_RAW(sub_@PRESENT@) {
 """
 
 
-def source(found: dict) -> str:
-    text = SOURCE.replace("@GOVERNOR@", GOVERNOR)
-    for key, value in found.items():
+def source(found: dict | None, before=BEFORE, hook=HOOK, head=HEAD) -> str:
+    """`found` is what engine.scan located. Another engine brings its own parts instead."""
+    text = SOURCE.replace("@GOVERNOR@", GOVERNOR).replace("@HEAD@", head).replace("@HOOK@", hook).replace("@BEFORE@", before)
+    text = text.replace("@COMMAND@", COMMAND if found else "")
+    for key, value in (found or {}).items():
         text = text.replace(f"@{key.upper()}@", str(value))
     return text

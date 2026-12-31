@@ -25,7 +25,8 @@ def _list(items) -> str:
     return "{" + ", ".join(_quote(_text(i)) for i in items) + "}"
 
 
-def source(name: str, supports: set[str]) -> str:
+def source(name: str, supports: set[str], uses: dict[str, str] | None = None) -> str:
+    """`uses` says what buttons of the controller do in this game, where that is known."""
     rows = []
     for option in OPTIONS:
         if option.id in SKIP or not option.fits(supports):
@@ -40,7 +41,7 @@ def source(name: str, supports: set[str]) -> str:
         pairs = [f"{{{_quote(key)}, {_quote(_text(v))}}}" for option_id, value in values.items()
                  for key, v in zip(BY_ID[option_id].keys, BY_ID[option_id].values(value))]
         presets.append(f"      {{{_quote(preset)}, {{{', '.join(pairs)}}}}},")
-    keys = [f"      {{{_quote(key if '.' in key else 'hid.' + key)}, {_quote(use)}, {_quote(button)}, {_quote(default)}}},"
+    keys = [f"      {{{_quote(key if '.' in key else 'hid.' + key)}, {_quote((uses or {}).get(key, use))}, {_quote(button)}, {_quote(default)}}},"
             for key, use, button, default in (PC_KEYS if "pc" in supports else KEYS)]
     text = SOURCE
     for mark, value in (("PAGES", _list(PAGES)), ("OPTIONS", "\n".join(rows)), ("PRESETS", "\n".join(presets)),

@@ -88,6 +88,8 @@ that was recompiled before they existed needs one more recompile. Until then it 
   and buttons that refill ammo, give every weapon, or load any mission or Zombies map. They work with the USA/Europe discs, and
   with title updates: each recompile finds the player and the game's settings again in the updated code. A cheat that is not
   in your version is marked **Not found in this game**.
+- **Syndicate** (2012) has god mode, endless ammo, upgrade points, game speed, moving speed, field of view, a button for each
+  weapon and one for each mission. They work with the USA/Europe disc, without a title update.
 - **More than 500 other discs and title updates** have community patches from
   [xenia-canary/game-patches](https://github.com/xenia-canary/game-patches): cheats, higher frame rates and picture changes.
   They were made for an emulator that changes the game's instructions. Xeno360 looks there for the file that
@@ -109,7 +111,7 @@ Cheats can break scripted scenes. Keep a save from before. Everything here is fo
 
 ## Ultrawide screens
 
-World at War and Modern Warfare 3 draw in the real shape of your screen, such as 21:9 at 3440 × 1440. The view keeps its
+World at War, Modern Warfare 3 and Syndicate draw in the real shape of your screen, such as 21:9 at 3440 × 1440. The view keeps its
 height and shows more of the world at the sides. Nothing is cropped, and the menus, crosshair and text keep their proportions.
 **Picture shape** under Display is on Automatic, which goes by the screen in fullscreen and by the window otherwise. You can
 also choose a shape yourself, or 16:9 as on the console. It counts from the next start of the game.
@@ -119,7 +121,7 @@ full-screen images, such as loading screens, are stretched, because they were ma
 
 ## Smooth frame rate
 
-**Even pacing.** World at War and Modern Warfare 3 wait for the TV's next refresh before they show a frame, so on a fast
+**Even pacing.** World at War, Modern Warfare 3 and Syndicate wait for the TV's next refresh before they show a frame, so on a fast
 screen a frame that is slightly late takes twice as long as the last one. That is stutter, even at a high average.
 **Smooth frame pacing** under Frame rate, on by default, shows every frame for the same time instead. If your PC
 cannot hold the full rate, the game settles on the next lower one it can hold and tries again later. Without G-Sync or
@@ -158,6 +160,10 @@ mouse code, which nothing used there, and Xeno360 feeds it:
 
 It is on from the start, and a controller works at any moment without changing anything. A game needs one recompile for it.
 
+**Syndicate** adds the mouse to the view through its own PC code, so it turns exactly as far as you move it and slows down
+with the zoom of the weapon. The keys stand for the buttons of the controller. In its menus there is no pointer: moving the
+mouse or the wheel moves the selection, a left click chooses, and a right click or Escape goes back.
+
 **Every other game** uses the way below.
 
 Turn on **Play with keyboard and mouse** on the Controls tab. Every button of the controller has a key there that you
@@ -170,10 +176,10 @@ In every other game the mouse always acts as the right stick. The games still sh
 
 ## PS5 controller
 
-In World at War and Modern Warfare 3, a PS5 controller (DualSense) does more than vibrate:
+In World at War, Modern Warfare 3 and Syndicate, a PS5 controller (DualSense) does more than vibrate:
 
 - **Speaker.** You hear an empty weapon click, each step of a reload, shells going in, and a grenade: the pin, then ticks
-  that speed up as it cooks. Windows can only reach the speaker through the **USB cable**, not over Bluetooth.
+  that speed up as it cooks (not in Syndicate). Windows can only reach the speaker through the **USB cable**, not over Bluetooth.
 - **Triggers.** Fire has a pressure point, which goes away when the weapon is empty. Aim is slightly heavier.
 - **Light.** Green to red with your health, pulsing when it is low.
 
@@ -216,6 +222,8 @@ The log of the last recompile is on the game's Log tab and in its folder, as `re
 - **Modern Warfare 3** (USA/Europe disc): campaign and Special Ops.
 - **World at War** (USA/Europe disc): campaign and Nazi Zombies. The Cheats tab can unlock Nazi Zombies without
   the campaign, or start the game straight in it.
+- **Syndicate** (2012, USA/Europe disc): campaign, with cheats, mouse aiming, ultrawide, even pacing and PS5 controller
+  effects. These are new and have not been confirmed in every mission.
 - **Gears of War 3** (disc version 0.0.0.11): missed functions, 30 fps unlock and effect switches on the Cheats
   tab. Not confirmed on this launcher yet. The function list comes from
   [gears-of-war-3-recomp](https://github.com/Flippage/gears-of-war-3-recomp) by Flippage and contributors, which is

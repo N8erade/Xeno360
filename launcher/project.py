@@ -180,9 +180,19 @@ class Game:
     @property
     def supports(self) -> set[str]:
         """What the launcher found in this game's code: aim, pacing, wide, weapon, pc."""
-        return {kind for kind in ("aim", "pacing", "wide") if self.repairs.get(kind)} | ({"weapon"} if self.has_weapon else set()) | (
-            {"pc"} if self.has_pc_input else {"no pc"}) | (
-            {f"no {kind}" for kind in ("pacing", "wide") if not self.repairs.get(kind)})
+        found = {kind for kind in ("aim", "pacing", "wide") if self.repairs.get(kind)} | ({"weapon"} if self.has_weapon else set())
+        found |= set(self.own.FEATURES) if self.own else set()
+        return found | ({"pc"} if self.has_pc_input else {"no pc"}) | {f"no {kind}" for kind in ("pacing", "wide") if kind not in found}
+
+    @property
+    def own(self):
+        """The module with the features made for this one game. None for other games, and when they did not compile."""
+        return self.known.own if self.plain != VERSION else None
+
+    @property
+    def uses(self) -> dict[str, str]:
+        """What buttons of the controller do in this game, where that is known."""
+        return self.own.BUTTONS if self.own else {}
 
     @property
     def has_weapon(self) -> bool:
@@ -216,7 +226,7 @@ class Game:
     @property
     def native_mouse(self) -> bool:
         """The mouse turns the view itself, instead of standing in for the right stick."""
-        return bool(self.repairs.get("aim"))
+        return bool(self.repairs.get("aim")) or "aim" in (self.own.FEATURES if self.own else ())
 
     @property
     def outdated(self) -> bool:
@@ -493,8 +503,8 @@ class Game:
                     custom.write_text(
                         "# Your own entries for the main executable, for example:\n"
                         '# [functions]\n# 0x82001234 = { name = "LoadConfig" }\n', "utf-8")
-                if self.known.functions or any(p.sites for p in self.known.patches):
-                    _write_if_changed(self.project / "known.toml", patch_manifest(self.known))
+                if self.known.functions or self.own or any(p.sites for p in self.known.patches):
+                    _write_if_changed(self.project / "known.toml", patch_manifest(replace(self.known, own=self.own)))
                     includes.append("known.toml")
                 if self.sites.hooks:
                     _write_if_changed(self.project / "community.toml", community.manifest(self.sites))
@@ -512,8 +522,9 @@ class Game:
         _write_if_changed(self.manifest, "\n".join(out) + "\n")
         self._write_source()
 
-    def _replacements(self) -> str:
-        """C++ for the functions this game needs changed, at the places they have in this build."""
+    def _replacements(self, number: dict[str, int]) -> str:
+        """C++ for the functions this game needs changed, at the places they have in this build. `number` is the place
+        of each cheat in the list of them."""
         known, shapes = self.known, self.repairs.get("shapes", {})
         out = known.source
         for part in known.parts:
@@ -530,6 +541,8 @@ class Game:
             out += pcinput.source(self.repairs["pc"])
         if self.repairs.get("wide"):
             out += wide.source(self.repairs["wide"])
+        if self.own:
+            out += self.own.source(number)
         return out + (pad.source(self.cod, self.repairs["events"]) if self.has_weapon else pad.NO_SOURCE)
 
     def _write_source(self):
@@ -541,7 +554,7 @@ class Game:
         patches = community.source(self.sites, number)
         _write_if_changed(self.project / "src/launcher_cheats.h", cheats.HEADER)
         _write_if_changed(self.project / name, "// Written by the launcher for this exact game.\n\n" + header
-                          + '#include "launcher_cheats.h"\n' + self._replacements() + patch_source(self.known.patches, number)
+                          + '#include "launcher_cheats.h"\n' + self._replacements(number) + patch_source(self.known.patches, number)
                           + (community.HELPERS + patches if patches else ""))
         cmake = self.project / "CMakeLists.txt"
         text = cmake.read_text("utf-8")
@@ -555,11 +568,11 @@ class Game:
         _write_if_changed(self.project / switches, f'#include "generated/default/{self.id}_pch.h"\n'
                           + cheats.source(items, self.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data))
         _write_if_changed(self.project / menu, f'#include "generated/default/{self.id}_pch.h"\n'
-                          + ingame.source(self.name, self.supports))
+                          + ingame.source(self.name, self.supports, self.uses))
         _write_if_changed(self.project / system, pacing.SYSTEM_SOURCE)
         controller, absent = "src/launcher_pad.cpp", "src/launcher_missing.cpp"
         _write_if_changed(self.project / absent, header + missing.source(self.absent))
-        _write_if_changed(self.project / controller, pad.CODE if self.has_weapon else pad.NO_CODE)
+        _write_if_changed(self.project / controller, pad.CODE if "weapon" in self.supports else pad.NO_CODE)
         for extra in (menu, system, switches, controller, absent):
             if extra not in text:
                 text = text.replace(name, f"{name} {extra}", 1)
@@ -777,8 +790,12 @@ class Builder:
             for part in game.known.parts:
                 if part.address not in located["shapes"] and not game.exact:
                     self.on_log(f"Launcher: the function at {part.address} was not found in this version, so its fix is left out.")
-        merged = {**game.repairs, **found, **located}
-        if bool(located["aim"]) != game.native_mouse:
+        merged = {**game.repairs, **found, **located, "own": bool(game.own)}
+        if game.own and not game.repairs.get("own"):         # made for this game, so they are on from the start
+            game.settings.set("mouse_mode", False)
+            game.settings.set("mnk", True)
+            self.on_log("Launcher: this game has features of its own: cheats, mouse aim, ultrawide, frame pacing and PS5 controller effects.")
+        elif not game.own and bool(located["aim"]) != game.native_mouse:
             game.settings.set("mouse_mode", not located["aim"])
         if merged != game.repairs:
             before = game.manifest.read_text("utf-8")

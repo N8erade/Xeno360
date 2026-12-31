@@ -1026,6 +1026,30 @@ class FullRecompile(Base):
         self.assertEqual(game.fixes, {"default": {"0x82006010": "b"}})
         self.assertTrue(game.ready)
 
+    def test_syndicate_has_its_own_features(self):
+        from launcher import cheats, known_games, syndicate
+        from launcher.project import VERSION
+        digest = next(d for d, k in known_games.KNOWN.items() if k.own)
+        iso = self.dir / "Syndicate.iso"
+        iso.write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410923, digest=bytes.fromhex(digest)))]))
+        game = Library(self.dir / "home").add(iso)
+        self.assertEqual(game.known.name, "Syndicate")
+        self.assertLessEqual({"aim", "pacing", "wide", "weapon", "no pc"}, game.supports)
+        self.assertNotIn("no wide", game.supports)
+        self.assertTrue(game.native_mouse)
+        items = cheats.in_house(game)
+        self.assertEqual(len(items), len({s.id for s in items}))
+        code = syndicate.source({s.id: n for n, s in enumerate(items)})
+        self.assertNotRegex(code, r"@[A-Z_]+@")
+        for number, item in enumerate(items):
+            if item.kind == "button":
+                self.assertIn(f'    {{{number}, "', code)
+        self.assertIn("launcher_syndicate_middle", known_games.patch_manifest(game.known))
+        self.assertLessEqual(set(syndicate.BUTTONS), {name for name, *_ in settings.KEYS})
+        game.plain = VERSION                                    # it did not compile, so the game goes without
+        self.assertIsNone(game.own)
+        self.assertNotIn("wide", game.supports)
+
     def test_known_fixes_are_built_in(self):
         game = self.make()
         Builder(game, TOOLS, lambda s: None).run()               # an earlier build without fixes

@@ -497,6 +497,8 @@ class Window(QMainWindow):
         self.shader_row.setVisible(self.all_settings)
         for pc, holder in self.key_lists.items():
             holder.setVisible(pc == ("pc" in self.game.supports))
+        for name, (words, use) in self.key_words.items():
+            words.setText(self.game.uses.get(name, use))
         for name, title in self.headings.items():
             title.setVisible(name in used)
 
@@ -525,7 +527,7 @@ class Window(QMainWindow):
 
     def _add_keys(self, box):
         """Two lists. Games that understand the PC version's commands get those instead of the controller's buttons."""
-        self.key_buttons, self.key_lists = {}, {}
+        self.key_buttons, self.key_lists, self.key_words = {}, {}, {}
         for pc, keys, words in (
                 (False, KEYS, "The names on the left fit most shooters. The controller button is what the game really sees."),
                 (True, PC_KEYS, "These are the PC version's own actions and its usual keys. The mouse wheel works too.")):
@@ -553,7 +555,9 @@ class Window(QMainWindow):
             holder.setObjectName("row")
             line = QHBoxLayout(holder)
             line.setContentsMargins(0, 7, 0, 7)
-            line.addWidget(label(use), 1)
+            line.addWidget(words_for := label(use), 1)
+            if not pc:
+                self.key_words[name] = (words_for, use)
             if button_name:
                 line.addWidget(label(button_name, "muted"), 1)
             button = KeyButton(lambda key, n=name: self.bind_key(n, key), pc)
