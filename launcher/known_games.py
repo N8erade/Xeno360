@@ -77,6 +77,7 @@ class KnownGame:
     parts: tuple[Part, ...] = ()      # C++ for functions that can move
     settings: dict = field(default_factory=dict)
     note: str = ""
+    quiet: tuple[str, ...] = ()       # parts of the runtime that write an error in every frame, which costs speed
     cod: CodEngine | None = None
     own: object = None                # a module with this game's own features, such as syndicate.py. Only for this exact build
 
@@ -293,6 +294,7 @@ KNOWN: dict[str, KnownGame] = {
         name="Syndicate",
         version=1,
         settings={"memory": 0},
+        quiet=("gpu",),               # the game often clears an empty part of the picture
         note="Campaign. The online co-op needed EA's servers, which are gone.",
         own=syndicate,
     ),

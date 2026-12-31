@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]
 import make_test_xex as maker
 from unittest import mock
 
-from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, mend, missing, move, pacing, pad, pcinput, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
+from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, mend, missing, move, pacing, pad, pcinput, pictures, ppc, repairs, saves, settings, shaders, toolchain, update, wide
 from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
 from launcher.toolchain import Cancelled, Toolchain
 
@@ -276,6 +276,203 @@ class Content(Base):
         self.assertEqual(content.installed_dlc(self.game), [])
         with self.assertRaises(ValueError):
             content.remove_dlc(self.game, "..")
+
+
+class Saves(Base):
+    PLAYER = "B13EBABEBABEBABE"
+
+    def setUp(self):
+        super().setUp()
+        iso = self.dir / "World.iso"
+        iso.write_bytes(maker.gdfx([("default.xex", maker.xex(0x4156081C))]))
+        self.game = Library(self.dir / "home").add(iso)
+        self.top = self.game.folder / "saves"
+        self.save("SLOT1", "Chapter 3", b"three")
+        self.put("4156081C/profile/User/63E83FFF", b"progress")
+        self.put("achievements/4156081C.toml", b"done")
+        self.put("0000000000000000/4156081C/00000002/map/maps.ff", b"a map")
+        self.put("0000000000000000/4156081C/Headers/00000002/map.header", b"about it")
+        self.put("cache/x", b"not a save")
+
+    def put(self, inside, data, top=None):
+        path = (top or self.top) / inside
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def save(self, name, shown, data, top=None, title="4156081C"):
+        self.put(f"{self.PLAYER}/{title}/00000001/{name}/data.bin", data, top)
+        self.put(f"{self.PLAYER}/{title}/Headers/00000001/{name}.header", content.HEADER.pack(
+            1, 1, shown.encode("utf-16-be"), name.encode(), int(self.PLAYER, 16), int(title, 16)), top)
+
+    def everything(self):
+        return {p.relative_to(self.top).as_posix(): p.read_bytes() for p in self.top.rglob("*") if p.is_file()}
+
+    def test_the_list_has_saves_but_no_dlc(self):
+        self.assertEqual([(s.name, s.help) for s in saves.current(self.game)][:1], [("Chapter 3", "SLOT1")])
+        self.assertEqual([s.name for s in saves.current(self.game)][1:], ["Player profile", "Achievements"])
+
+    def test_restore_brings_back_exactly_what_was_there(self):
+        before = self.everything()
+        backup = saves.back_up(self.game, "hand", "Before the boss")
+        self.save("SLOT1", "Chapter 9", b"nine")
+        self.save("SLOT2", "New", b"new")
+        after = self.everything()
+        saves.restore(self.game, backup)
+        self.assertEqual(self.everything(), before)
+        self.assertFalse((self.top / self.PLAYER / "4156081C/00000001/SLOT2").exists())
+        newest = saves.backups(self.game)[0]          # and what was replaced can come back too
+        self.assertEqual(newest.why, "before")
+        saves.restore(self.game, newest)
+        self.assertEqual(self.everything(), after)
+        self.assertEqual([p.name for p in self.game.folder.glob("saves_*")], [])
+
+    def test_a_restore_that_fails_changes_nothing(self):
+        backup = saves.back_up(self.game)
+        self.save("SLOT1", "Chapter 9", b"nine")
+        before, real, calls = self.everything(), os.replace, []
+
+        def fails(a, b):
+            calls.append(a)
+            if len(calls) == 6 and not str(a).endswith(".tmp"):
+                raise PermissionError("in use")
+            real(a, b)
+        with mock.patch("launcher.saves.os.replace", fails), self.assertRaises(PermissionError):
+            saves.restore(self.game, backup)
+        self.assertEqual(self.everything(), before)
+
+    def test_a_damaged_backup_changes_nothing(self):
+        backup, before = saves.back_up(self.game), self.everything()
+        data = bytearray(backup.path.read_bytes())
+        at = data.index(b"saves/achievements/4156081C.toml") + len("saves/achievements/4156081C.toml")
+        data[at] ^= 0xFF
+        backup.path.write_bytes(data)
+        with self.assertRaises((zipfile.BadZipFile, OSError, zipfile.zlib.error)):
+            saves.restore(self.game, backup)
+        self.assertEqual(self.everything(), before)
+
+    def test_automatic_backups_only_when_something_changed(self):
+        self.assertTrue(saves.keep(self.game))
+        self.assertIsNone(saves.keep(self.game))
+        mine = saves.back_up(self.game)
+        for number in range(saves.KEEP + 4):
+            self.save("SLOT1", "Chapter", str(number).encode())
+            self.assertTrue(saves.keep(self.game))
+        kept = saves.backups(self.game)
+        self.assertEqual(sum(b.automatic for b in kept), saves.KEEP)
+        self.assertIn(mine.path, [b.path for b in kept])
+
+    def test_a_deleted_save_stays_in_a_backup(self):
+        before = self.everything()
+        saves.delete(self.game, saves.current(self.game)[0])
+        self.assertEqual([s.name for s in saves.current(self.game)], ["Player profile", "Achievements"])
+        self.assertIn("0000000000000000/4156081C/00000002/map/maps.ff", self.everything())
+        saves.restore(self.game, saves.backups(self.game)[0])
+        self.assertEqual(self.everything(), before)
+
+    def test_backup_files_can_be_shared_but_not_mixed_up(self):
+        out = self.dir / "copy.zip"
+        backup = saves.back_up(self.game)
+        saves.export(backup, out)
+        self.assertEqual(saves.add_backup(self.game, out).path, backup.path)        # it is there already
+        saves.remove_backup(backup)
+        added = saves.add_backup(self.game, out)
+        self.assertEqual((added.why, added.made), ("imported", backup.made))
+        before = self.everything()
+        saves.restore(self.game, added)
+        self.assertEqual(self.everything(), before)
+        self.game.source.title_id = "11111111"
+        for action in (lambda: saves.add_backup(self.game, out), lambda: saves.restore(self.game, added)):
+            with self.assertRaisesRegex(gamefiles.GameFileError, "another game"):
+                action()
+
+    def test_a_backup_cannot_write_outside_the_saves(self):
+        for name in ("saves/../../evil.txt", "saves//etc/x", "saves/a\\..\\b", "saves/C:/x"):
+            path = self.dir / "evil.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr(saves.ABOUT, json.dumps({"title_id": "4156081C"}))
+                z.writestr(name, "x")
+            with self.assertRaises(gamefiles.GameFileError):
+                saves.add_backup(self.game, path)
+
+    def test_saves_from_xenia(self):
+        there = self.dir / "content"
+        self.save("SLOT1", "Chapter 7", b"seven", there)
+        self.save("OTHER", "Other game", b"x", there, "11111111")
+        self.put("4156081C/profile/User/63E83FFF", b"far", there)
+        found = saves.look(self.dir / "content")
+        self.assertEqual({f.title_id for f in found}, {"4156081C", "11111111"})
+        saves.bring(self.game, [f for f in found if f.title_id == "4156081C"], TOOLS)
+        now = self.everything()
+        self.assertEqual(now[f"{self.PLAYER}/4156081C/00000001/SLOT1/data.bin"], b"seven")
+        self.assertEqual(now["4156081C/profile/User/63E83FFF"], b"far")
+        self.assertIn("achievements/4156081C.toml", now)
+        self.assertEqual(saves.current(self.game)[0].name, "Chapter 7")
+
+    @unittest.skipUnless(TOOLS.rexglue.exists(), "the SDK is not installed")
+    def test_a_save_from_a_console(self):
+        path = self.dir / "usb" / "SLOT5"
+        path.parent.mkdir()
+        path.write_bytes(maker.package([("data.bin", b"five" * 5000)], 1, 0x4156081C, "Chapter 5", magic=b"CON "))
+        self.assertTrue(saves.is_save(path))
+        saves.bring(self.game, saves.look(path.parent), TOOLS)
+        self.assertEqual(self.everything()[f"{self.PLAYER}/4156081C/00000001/SLOT5/data.bin"], b"five" * 5000)
+        self.assertIn("Chapter 5", [s.name for s in saves.current(self.game)])
+
+
+class Preload(Base):
+    MAIN = """
+struct FakeClock { using time_point = std::chrono::steady_clock::time_point; static time_point t; static time_point now() { return t; } };
+FakeClock::time_point FakeClock::t{std::chrono::hours(1)};
+"""
+    RUN = """
+#include <cstdio>
+bool LauncherUnprotect(uint32_t, uint32_t) { return true; }
+void LauncherNote(const std::string&) {}
+int main(int, char** v) {                      // argument: seconds a level takes to load. 0 when the commands do nothing
+  const double load = std::atof(v[1]); double at = 0, sent = -1; std::string log;
+  for (; at < 3000; at += 0.05) {
+    FakeClock::t += std::chrono::milliseconds(50);
+    const bool playing = sent >= 0 && load > 0 && at - sent > load;
+    if (const char* text = LauncherTourStep(playing)) { std::printf("%d %s\\n", int(at), text); sent = at; }
+  }
+}
+"""
+
+    @unittest.skipUnless(READY, "no compiler")
+    def test_the_levels_are_visited_one_by_one(self):
+        code = cheats.source((), None, {}, (), (("One", "map one"), ("Two", "map two"), ("Three", "map three")))
+        start = code.index("namespace {")
+        code = code[:start].replace('#include "launcher_cheats.h"', cheats.HEADER.replace("#pragma once", "")) + self.MAIN \
+            + code[start:].replace("std::chrono::steady_clock", "FakeClock") + self.RUN
+        (self.dir / "tour.cpp").write_text(code)
+        subprocess.run([TOOLS.clang(), "-std=c++23", "-o", str(self.dir / "tour"), str(self.dir / "tour.cpp")], check=True, env=TOOLS.env())
+        note = self.dir / "preload ü.txt"
+
+        def run(load):
+            result = subprocess.run([str(self.dir / "tour"), str(load)], env={**os.environ, "XENO360_PRELOAD": str(note)}, capture_output=True, text=True)
+            return result.stdout.splitlines(), note.read_text("utf-8").splitlines()
+        self.assertEqual(run(10), (["15 map one", "50 map two", "85 map three"], ["4", "3", "3", "done"]))
+        self.assertEqual(run(500)[1][2:], ["0", "failed"])
+        self.assertEqual(run(0)[0], ["15 map one", "125 map two"])
+        result = subprocess.run([str(self.dir / "tour"), "10"], env={k: v for k, v in os.environ.items() if k != "XENO360_PRELOAD"}, capture_output=True)
+        self.assertEqual(result.stdout, b"")   # someone who plays never gets sent anywhere
+
+    def test_the_run_keeps_away_from_the_saves(self):
+        from launcher import syndicate
+        iso = self.dir / "Syndicate.iso"
+        digest = next(d for d, k in known_games.KNOWN.items() if k.own)
+        iso.write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410923, digest=bytes.fromhex(digest)))]))
+        game = Library(self.dir / "home").add(iso)
+        self.assertEqual(cheats.stops(game), syndicate.STOPS)
+        self.assertIn(f"--app.user_root={game.folder / 'saves'}", game.play_command())
+        self.assertNotIn(f"--app.user_root={game.folder / 'saves'}", game.tour_command())
+        self.assertIn("--log.categories.gpu=critical", game.play_command())
+        (game.folder / "preload").mkdir()
+        game.tour_note.write_text("2\n22\n1\nTraining 2\n")
+        self.assertEqual(game.tour_state(), (2, 22, 1, "Training 2"))
+        game.end_tour()
+        self.assertIsNone(game.tour_state())
+        self.assertFalse((game.folder / "preload").exists())
 
 
 class Pacing(Base):

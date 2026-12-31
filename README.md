@@ -134,6 +134,10 @@ hitch or make an object appear late. Each one is saved and prepared at the next 
 on. The start takes a few seconds longer as the number grows. They are kept in `shader-cache` in the data folder, and
 stay there when you remove a game, add it again or recompile it. **Show every setting** has them under Detail, with their number.
 
+**Shader preload.** World at War and Syndicate can collect shaders before you play. On the Settings tab, press **Preload**
+under Shader preload: the game opens, visits each level by itself for half a minute, and closes. It uses an empty saves folder
+of its own, so your progress is not touched. It sees the start of each level, not all of it, so some shaders still come later.
+
 If it still stutters: lower the render resolution one step, and keep the disc image on an SSD outside OneDrive or another
 folder that is being synchronized. After moving it, use More > Game files have moved.
 
@@ -197,6 +201,18 @@ a USB drive. You can also drop them on the window. The launcher keeps the ones m
   match the edition of your disc (its media ID). Fixes that the launcher knows by position stop applying then, except
   those it can find again: for World at War that is the audio fix, the Nazi Zombies switches and the cheats.
 - A mod inside a disc image may stop working with a title update, because mods are made for one version.
+
+## Saves
+
+The **Saves** tab lists what a game has saved, with buttons to back it up, delete it, and bring saves from somewhere else.
+
+- **Automatic backups** are made after you play, when something was saved. The newest 10 are kept for each game. Backups you
+  make yourself stay until you delete them. They are ZIP files in the game's `save backups` folder.
+- **Restore** replaces everything the game has saved. Before that, and before a save is deleted or replaced, what is there
+  gets a backup, so you can always go back.
+- **Import** takes a backup made here, a save package from your own console's USB drive, or a folder with saves from the
+  Xenia emulator. Some games refuse saves of another player.
+- DLC is not part of a backup. Removing a game from the launcher deletes its saves and their backups. Use **Save a copy** first.
 
 ## What the launcher repairs by itself
 

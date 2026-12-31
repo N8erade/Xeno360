@@ -112,6 +112,7 @@ class Game:
     left_out: dict[str, str] = field(default_factory=dict)             # community patches that do not fit, and why
     rating: str = ""                                   # how well it runs, one of compat.RATINGS
     played: float = 0.0                                # seconds
+    keep_saves: bool = True                            # back the saves up by itself after playing
     looked: int = 0                                    # the version of pictures.look that searched the game's files
 
     # -- storage -------------------------------------------------------------
@@ -411,15 +412,17 @@ class Game:
         return not self.locked
 
     # -- playing -------------------------------------------------------------
-    def play_command(self) -> list[str]:
+    def play_command(self, saves="saves") -> list[str]:
         command = [
             str(self.program),
             f"--title.game_root={self.source.root}",
             f"--app.config_file={self.folder / 'settings.toml'}",
-            f"--app.user_root={self.folder / 'saves'}",
+            f"--app.user_root={self.folder / saves}",
             f"--app.log_root={self.folder / 'logs'}",
             f"--app.cache_root={shaders.place(self)}",
+            "--log.flush_level=critical",               # else each warning waits for the disk. All of them are written every second
         ]
+        command += [f"--log.categories.{name}=critical" for name in self.known.quiet]
         if self.has_pc_input:                           # the runtime's own way would press buttons at the same time
             command.append("--hid.mnk_mode=false")
         if self.source.entry.lower() != "default.xex":
@@ -427,6 +430,26 @@ class Game:
         if self.update:
             command += [f"--title.game_vfs_overlay={self.patched}", f"--title.update_root={self.update_folder}"]
         return command
+
+    # The game can visit its levels by itself, so that it saves their shaders. It has no part in the player's saves.
+    @property
+    def tour_note(self) -> Path:
+        return self.folder / "preload.txt"
+
+    def tour_command(self) -> list[str]:
+        return [*self.play_command("preload"), "--apu.gain=0"]
+
+    def tour_state(self) -> tuple[int, int, int, str] | None:
+        """(number of the level, how many there are, how many were reached, name, "start", "done" or "failed")"""
+        try:
+            at, stops, reached, name = self.tour_note.read_text("utf-8").splitlines()[:4]
+            return int(at), int(stops), int(reached), name
+        except (OSError, ValueError):               # not there yet, or being written
+            return None
+
+    def end_tour(self):
+        self.tour_note.unlink(missing_ok=True)
+        shutil.rmtree(self.folder / "preload", ignore_errors=True)
 
     def log_tail(self, lines=60) -> str:
         logs = sorted((self.folder / "logs").glob("*.log"), key=lambda p: p.stat().st_mtime)
@@ -566,7 +589,7 @@ class Game:
             text = text.replace(hooks, f"{hooks} {name}", 1)
         menu, system, switches = "src/launcher_menu.cpp", "src/launcher_system.cpp", "src/launcher_cheats.cpp"
         _write_if_changed(self.project / switches, f'#include "generated/default/{self.id}_pch.h"\n'
-                          + cheats.source(items, self.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data))
+                          + cheats.source(items, self.cod if cheats.in_house(self) else None, self.switch_defaults(), self.sites.data, cheats.stops(self)))
         _write_if_changed(self.project / menu, f'#include "generated/default/{self.id}_pch.h"\n'
                           + ingame.source(self.name, self.supports, self.uses))
         _write_if_changed(self.project / system, pacing.SYSTEM_SOURCE)

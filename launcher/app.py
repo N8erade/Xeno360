@@ -1,11 +1,14 @@
 """The launcher window."""
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import zipfile
+import zlib
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
@@ -16,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import VERSION, cheats, community, compat, content, move, pictures, shaders, update
+from . import VERSION, cheats, community, compat, content, move, pictures, saves, shaders, update
 from .gamefiles import GameFileError
 from .look import (
     AMBER, BLUE, GRAY, GREEN, RED, Badge, Card, Cards, NavButton, NoWheelCombo, NoWheelSlider, Picture, button, empty, label, row,
@@ -213,6 +216,7 @@ class Window(QMainWindow):
         self.setup_shown = False
         self.adding = False
         self.running: dict[str, subprocess.Popen] = {}
+        self.touring: dict[str, int] = {}          # games that preload, and how many shaders they had
         self.fetching = False                  # community patches
         self.looking: set[str] = set()         # games whose files are searched for a picture
         self.reading = False                   # compatibility lists
@@ -423,6 +427,11 @@ class Window(QMainWindow):
         self.cheats_box.setContentsMargins(0, 14, 14, 14)
         self.cheats_box.setSpacing(0)
         self.tabs.addTab(scrolling(self.cheats_tab), "Cheats")
+        self.saves_tab = QWidget()
+        self.saves_box = QVBoxLayout(self.saves_tab)
+        self.saves_box.setContentsMargins(0, 14, 14, 14)
+        self.saves_box.setSpacing(0)
+        self.tabs.addTab(scrolling(self.saves_tab), "Saves")
         self.tabs.addTab(scrolling(self._content_tab()), "Updates and DLC")
         self.tabs.addTab(self._recompile_tab(), "Log")
         col.addWidget(self.tabs, 1)
@@ -494,7 +503,7 @@ class Window(QMainWindow):
             shown = there and (self.all_settings or option.id in ESSENTIAL or option.page == "Controls")
             line.setVisible(shown)
             used |= {option.page} if shown else set()
-        self.shader_row.setVisible(self.all_settings)
+        self.shader_row.setVisible(self.all_settings or bool(self.game and cheats.stops(self.game)))
         for pc, holder in self.key_lists.items():
             holder.setVisible(pc == ("pc" in self.game.supports))
         for name, (words, use) in self.key_words.items():
@@ -602,10 +611,13 @@ class Window(QMainWindow):
         line.setContentsMargins(0, 13, 0, 13)
         text = QVBoxLayout()
         text.setSpacing(3)
-        text.addWidget(label("Saved shaders"))
+        text.addWidget(label("Shader preload"))
         self.shader_label = label("", "help", True)
         text.addWidget(self.shader_label)
         line.addLayout(text, 1)
+        self.preload_button = button("Preload", self.preload, "small_primary")
+        self.preload_button.setAccessibleName("Preload the shaders of all levels")
+        line.addWidget(self.preload_button)
         self.clear_shaders = QPushButton("Clear")
         self.clear_shaders.setAccessibleName("Clear saved shaders")
         self.clear_shaders.clicked.connect(self.forget_shaders)
@@ -821,6 +833,7 @@ class Window(QMainWindow):
         self.load_settings()
         self.load_cheats()
         self.load_content()
+        self.load_saves()
         self.jobs.blockSignals(True)
         self.jobs.setValue(self.game.jobs or suggested_jobs())
         self.jobs.blockSignals(False)
@@ -908,6 +921,8 @@ class Window(QMainWindow):
         for path in (url.toLocalFile() for url in event.mimeData().urls()):
             if Path(path).is_file() and content.read(Path(path)):
                 extra.append(path)
+            elif Path(path).is_file() and saves.is_save(path):
+                self.bring_saves(path)
             else:
                 self.add_path(path)
         if extra:
@@ -925,7 +940,7 @@ class Window(QMainWindow):
         game = self.game
         box = QMessageBox(QMessageBox.Warning, "Remove game",
                           f"Remove {game.name} from the launcher?\n\nThis permanently deletes the recompiled program, its "
-                          "settings and its saves. Your ripped game files stay where they are.", parent=self)
+                          "settings, its saves and their backups. Your ripped game files stay where they are.", parent=self)
         remove = box.addButton("Delete and remove", QMessageBox.DestructiveRole)
         box.setDefaultButton(box.addButton("Keep", QMessageBox.RejectRole))
         box.exec()
@@ -1062,10 +1077,88 @@ class Window(QMainWindow):
     def show_shaders(self):
         number = shaders.count(self.game)
         self.shader_label.setText(
-            (f"{number} shaders are saved. " if number else "None yet. ")
-            + "The game saves each one the first time it needs it and prepares all of them at the next start, so a place "
-              "you have seen before does not stutter. Clear them only if the picture is broken after a driver update.")
-        self.clear_shaders.setEnabled(bool(number) and self.game.id not in self.running)
+            (f"{number} shaders are saved, and all of them are prepared before the game starts. " if number else "None are saved yet. ")
+            + ("Preload lets the game visit every level by itself to collect more. " if cheats.stops(self.game) else
+               "The game saves each one the first time it needs it, so a place you have seen before does not stutter. ")
+            + "Clear them only if the picture is broken after a driver update.")
+        playing = self.game.id in self.running
+        self.clear_shaders.setEnabled(bool(number) and not playing)
+        self.preload_button.setVisible(bool(cheats.stops(self.game)))
+        self.preload_button.setText("Stop" if self.game.id in self.touring else "Preload")
+        self.preload_button.setEnabled(self.game.id in self.touring or bool(self.game.built) and not playing and self.building != self.game.id)
+
+    # -- preloading shaders ------------------------------------------------------------
+    def preload(self):
+        """Lets the game visit all its levels by itself. It saves the shaders it meets there."""
+        game = self.game
+        if game.id in self.touring:
+            self.running[game.id].terminate()
+            return
+        if game.needs_cheats or game.outdated:
+            self.say(game.id, "Recompile this game once more, then preload its shaders. This version of Xeno360 adds what that needs.", True)
+            return
+        number = len(cheats.stops(game))
+        if not self.sure("Preload shaders", f"{game.name} now opens and visits {number} levels by itself. That takes about {number * 2 // 3} "
+                         "minutes, without sound.\n\nYour saves are not touched. You can stop at any time, and what it has collected so far is kept.",
+                         "Start"):
+            return
+        if not game.find_files():
+            self.say(game.id, f"The game files are no longer at {game.source.root}. Reconnect the drive, or use More > Game files have moved.", True)
+            return
+        if not self.free_program(game):
+            return
+        game.end_tour()                        # what is left of an earlier one
+        try:
+            process = subprocess.Popen(game.tour_command(), cwd=game.folder, env={**game.play_env(), "XENO360_PRELOAD": str(game.tour_note)},
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        except OSError as error:
+            self.say(game.id, f"The game could not start: {error}", True)
+            return
+        self.running[game.id] = process
+        self.touring[game.id] = shaders.count(game)
+        started = time.monotonic()
+
+        def wait():
+            code = process.wait()
+            self.events.exited.emit(game.id, code, time.monotonic() - started)
+        threading.Thread(target=wait, daemon=True).start()
+        self.watch_tour(game)
+        self.refresh_game()
+        self.load_content()
+        self.load_saves()
+        self.load_cheats()
+        self.show_shaders()
+
+    def watch_tour(self, game):
+        if game.id not in self.touring:
+            return
+        if state := game.tour_state():
+            at, stops, _, name = state
+            if name in ("done", "failed"):
+                process = self.running[game.id]
+                QTimer.singleShot(1500, process.terminate)     # the last shaders are written by then
+                return
+            self.say(game.id, "Preloading shaders. The game is starting." if name == "start" else
+                     f"Preloading shaders: level {at} of {stops}, {name}. You can leave it alone.")
+        QTimer.singleShot(1000, lambda: self.watch_tour(game))
+
+    def tour_ended(self, game, code, seconds):
+        before, state = self.touring.pop(game.id), game.tour_state()
+        game.end_tour()
+        added = max(shaders.count(game) - before, 0)
+        found = f"{added} new shader{'' if added == 1 else 's'} saved." if added else "It found no new shaders."
+        if not state or state[3] == "failed" or state[3] == "start":
+            self.say(game.id, f"The game did not get to its levels, so nothing was preloaded. {game.crash_reason()}".strip(), True)
+        elif state[3] == "done":
+            self.say(game.id, f"Preloaded {state[2]} of {state[1]} levels. {found}")
+        else:
+            self.say(game.id, f"Preloading stopped at level {state[0]} of {state[1]}. {found}")
+        if self.game is game:
+            self.load_content()
+            self.load_saves()
+            self.load_cheats()
+            self.show_shaders()
+        self.refresh_cards()
 
     def forget_shaders(self):
         try:
@@ -1195,6 +1288,150 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "It could not be removed", str(error))
         self.open_game(game.id)
 
+    # -- saves --------------------------------------------------------------------
+    def load_saves(self, note="", failed=False):
+        """What the selected game has saved, and the backups of it."""
+        box, game = self.saves_box, self.game
+        empty(box)
+        playing = game.id in self.running
+        now, stored = saves.current(game), saves.backups(game)
+
+        def lines(title, nothing, rows):
+            heading = label(title, "heading")
+            heading.setContentsMargins(0, 14, 0, 2)
+            box.addWidget(heading)
+            for line in rows or [label(nothing, "help", True)]:
+                box.addWidget(line)
+
+        def small(text, action, name, enabled=True):
+            control = button(text, action, "small", name)
+            control.setAccessibleName(name)
+            control.setEnabled(enabled)
+            return control
+        make = button("Back up now", self.back_up_saves, "small_primary")
+        make.setEnabled(bool(now))
+        box.addWidget(row("Backups keep your progress safe", "A backup holds everything this game has saved. Restoring one puts all of it back.",
+                          small("Open folder", lambda: self.open_path("saves"), "Open the saves folder"), make, name="panel", space=14))
+        box.addSpacing(10)
+        if note:
+            box.addWidget(label(note, "error" if failed else "", True))
+            box.addSpacing(6)
+        if playing:
+            box.addWidget(label("Close the game to restore, delete or import.", "muted", True))
+        line = OptionRow(Option("keep_saves", "", "Automatic backups", f"After you play, when something was saved. The newest {saves.KEEP} are "
+                                "kept. Backups you make yourself stay until you delete them.", (), kind="toggle"), self.keep_saves_changed)
+        line.show_value(game.keep_saves)
+        box.addWidget(line)
+        lines("Saved now", "Nothing yet. Saves appear here after the game has saved.", [
+            row(s.name, "  ·  ".join(filter(None, (saves.when_text(s.changed), saves.size_text(s.size), s.help))),
+                small("Delete", lambda s=s: self.delete_save(s), f"Delete {s.name}", not playing), space=10) for s in now])
+        lines("Backups", "None yet.", [
+            row(b.name, f"{saves.when_text(b.made)}  ·  {saves.size_text(b.size)}",
+                small("Delete", lambda b=b: self.delete_backup(b), f"Delete the backup {b.name}, {saves.when_text(b.made)}"),
+                small("Save a copy", lambda b=b: self.export_backup(b), f"Save a copy of {b.name}, {saves.when_text(b.made)}"),
+                small("Restore", lambda b=b: self.restore_backup(b), f"Restore {b.name}, {saves.when_text(b.made)}", not playing), space=10)
+            for b in stored])
+        box.addSpacing(18)
+        box.addWidget(row("Bring saves from somewhere else", "A backup made here, a save copied from your own console's USB drive, or a folder "
+                          "with saves from the Xenia emulator. Some games refuse saves of another player.",
+                          small("Choose a folder", lambda: self.bring_saves(QFileDialog.getExistingDirectory(
+                              self, "Choose the folder with the saves")), "Import saves from a folder", not playing),
+                          small("Choose a file", lambda: self.bring_saves(QFileDialog.getOpenFileName(
+                              self, "Choose a backup or a save", "", "All files (*)")[0]), "Import a backup or a save", not playing),
+                          name="panel", space=14))
+        box.addStretch(1)
+
+    def keep_saves(self, game):
+        """The automatic backup. A problem with it must not stop anyone from playing."""
+        if game.keep_saves:
+            try:
+                saves.keep(game)
+            except OSError as error:
+                self.say(game.id, f"The saves could not be backed up: {error}", True)
+
+    def keep_saves_changed(self, _, value):
+        self.game.keep_saves = bool(value)
+        self.game.save()
+
+    def saves_free(self) -> bool:
+        """Whether the saves can be changed now."""
+        if self.game.id in self.running:
+            self.load_saves("The game is running. Close it first.", True)
+            return False
+        return self.free_program(self.game)
+
+    def change_saves(self, action, done):
+        """Runs something that changes saves or backups, and says how it went."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            result = action()
+            note, failed = done(result) if callable(done) else done, False
+        except (GameFileError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, shutil.Error) as error:
+            note, failed = f"That did not work, and your saves are as they were. {error}", True
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.load_saves(note, failed)
+
+    def sure(self, title, text, yes) -> bool:
+        box = QMessageBox(QMessageBox.Question, title, text, parent=self)
+        agreed = box.addButton(yes, QMessageBox.AcceptRole)
+        box.setDefaultButton(box.addButton("Cancel", QMessageBox.RejectRole))
+        box.exec()
+        return box.clickedButton() is agreed
+
+    def back_up_saves(self):
+        name, ok = QInputDialog.getText(self, "Back up now", "Name of the backup (you can leave it empty)")
+        if ok:
+            self.change_saves(lambda: saves.back_up(self.game, "hand", name.strip()[:80]), "Backed up.")
+
+    def restore_backup(self, backup):
+        if self.saves_free() and self.sure("Restore", f"Go back to \"{backup.name}\" from {saves.when_text(backup.made)}?\n\nIt replaces everything "
+                                           "this game has saved. What is there now gets a backup first.", "Restore"):
+            self.change_saves(lambda: saves.restore(self.game, backup), f"Restored {backup.name}, {saves.when_text(backup.made)}.")
+
+    def delete_save(self, save):
+        if self.saves_free() and self.sure("Delete", f"Delete \"{save.name}\" from {self.game.name}?\n\nIt stays in a backup, so you can "
+                                           "get it back.", "Delete"):
+            self.change_saves(lambda: saves.delete(self.game, save), f"Deleted {save.name}. It is still in the newest backup that has it.")
+
+    def delete_backup(self, backup):
+        if self.sure("Delete backup", f"Delete the backup \"{backup.name}\" from {saves.when_text(backup.made)}? It cannot be brought back.", "Delete"):
+            self.change_saves(lambda: saves.remove_backup(backup), "Deleted the backup.")
+
+    def export_backup(self, backup):
+        path = QFileDialog.getSaveFileName(self, "Save a copy", f"{backup.path.stem} {self.game.id}.zip", "Backups (*.zip)")[0]
+        if path:
+            self.change_saves(lambda: saves.export(backup, Path(path)), f"Saved a copy as {Path(path).name}.")
+
+    def bring_saves(self, path):
+        if not path:
+            return
+        if not self.game:
+            QMessageBox.information(self, "Open the game first", "Saves belong to a game. Open the game in your library, then add them.")
+            return
+        self.open_tab("Saves")
+        if not self.saves_free():
+            return
+        path, game = Path(path), self.game
+        if path.is_file() and zipfile.is_zipfile(path):
+            self.change_saves(lambda: saves.add_backup(game, path), lambda b: f"Added {b.name}, {saves.when_text(b.made)}, to the backups. "
+                              "Press Restore beside it to use it.")
+            return
+        try:
+            found = saves.look(path)
+        except (GameFileError, OSError) as error:
+            self.load_saves(str(error), True)
+            return
+        fitting = [f for f in found if f.title_id == game.source.title_id]
+        if not fitting:
+            others = ", ".join(sorted({f.title_id for f in found}))
+            self.load_saves(f"Those saves are for another game (title ID {others}). This game is {game.source.title_id}." if others else
+                            "No saves were found there.", True)
+            return
+        names = ", ".join(f.name for f in fitting[:5]) + (f" and {len(fitting) - 5} more" if len(fitting) > 5 else "")
+        if self.sure("Import saves", f"Add {names} to {game.name}?\n\nSaves with the same name are replaced. What is there now gets a backup first.", "Add"):
+            self.change_saves(lambda: saves.bring(game, fitting, self.tools), lambda n: f"Added {n} save{'s' if n > 1 else ''}.")
+
     # -- cheats ------------------------------------------------------------------
     def load_cheats(self, problem=""):
         """The switches of the selected game: the launcher's own, those of its fixes, and community patches."""
@@ -1221,7 +1458,7 @@ class Window(QMainWindow):
             panel("Press F1 in the game", "Its Cheats page changes all of this while you play. What you change here now counts from the next start.")
         elif game.built_switches:
             panel("Switch these on here, or press F1 while you play", "Everything can be changed at any time. Cheats can break a scripted "
-                  "scene, so keep a save from before.", button("Turn everything off", self.clear_cheats, "small"))
+                  "scene, so make a backup on the Saves tab first.", button("Turn everything off", self.clear_cheats, "small"))
         group = ""
         values = game.switch_values() if items else {}
         levels = [item for item in items if item.group == cheats.LEVELS]
@@ -1444,6 +1681,7 @@ class Window(QMainWindow):
             return
         if not self.free_program(game):
             return
+        self.keep_saves(game)                  # in case the launcher was closed while the game ran
         shaders.adopt(game)
         self.settings.save()                   # writes the values this game needs
         try:
@@ -1464,6 +1702,7 @@ class Window(QMainWindow):
         threading.Thread(target=wait, daemon=True).start()
         self.refresh_game()
         self.load_content()
+        self.load_saves()
         self.load_cheats()
         self.show_shaders()
 
@@ -1472,7 +1711,12 @@ class Window(QMainWindow):
         game = self.find(game_id)
         if not game:
             return
+        if game_id in self.touring:
+            self.tour_ended(game, code, seconds)
+            self.refresh_game()
+            return
         game.played += seconds
+        self.keep_saves(game)
         self.show_cover(game)                  # the first start brings the game's picture
         game.save()
         reason = game.learn_from_crash() if code else ""
@@ -1480,6 +1724,7 @@ class Window(QMainWindow):
         reason = reason or (game.crash_reason() if code or seconds < 180 else "")
         if self.game is game:
             self.load_content()
+            self.load_saves()
             self.load_settings()               # the in-game menus and the lines above can change them
             self.load_cheats()
         if code or reason:                     # the runtime reports 0 when a game closes itself

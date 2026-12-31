@@ -140,12 +140,25 @@ def _quote(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
-def source(items: tuple[Switch, ...], cod: CodEngine | None, defaults: dict[str, float], data=()) -> str:
+def stops(game) -> tuple[tuple[str, str], ...]:
+    """(name, command) of the levels the game can visit by itself to save their shaders."""
+    there = {s.id for s in in_house(game)}
+    if game.own:
+        return game.own.STOPS
+    cod = game.cod
+    if not cod or not cod.entity:
+        return ()
+    return tuple((name, f"devmap {level}\n") for name, level in cod.levels if f"go_{level}" in there and "needs its DLC" not in name)
+
+
+def source(items: tuple[Switch, ...], cod: CodEngine | None, defaults: dict[str, float], data=(), stops=()) -> str:
     """The C++ of launcher_cheats.cpp. Every game gets it, and most have an empty list."""
     place = {s.id: number for number, s in enumerate(items)}
     rows = [f"    {{{_quote(s.id)}, {_quote(s.group)}, {_quote(s.label)}, {_quote(s.help)}, {('toggle', 'slider', 'button').index(s.kind)}, "
             f"{float(s.span[0])}f, {float(s.span[1])}f, {float(s.normal)}f, {_quote(s.unit)}, {float(defaults.get(s.id, s.normal))}f}}," for s in items]
     text = CPP.replace("@SWITCHES@", "\n".join(rows)).replace("@COUNT@", str(len(items)))
+    text = text.replace("@STOP_COUNT@", str(len(stops))).replace("@STOPS@", "\n".join(
+        f"    {{{_quote(name)}, {_quote(command)}}}," for name, command in stops))
     writes = [f"    {{{place[id_]}, 0x{address:08X}u, {len(piece)}, {{{', '.join(f'0x{b:02X}' for b in piece)}}}}},"
               for id_, address, whole in data for address, piece in _pieces(address, whole)]
     text = text.replace("@WRITES@", "\n".join(writes)).replace("@WRITE_COUNT@", str(len(writes)))
@@ -204,6 +217,10 @@ void LauncherCheatsFrame(void* context, uint8_t* memory, LauncherCommand command
 void LauncherCheatsShown();                    // the menu shows the list
 bool LauncherUnprotect(uint32_t address, uint32_t size);    // in launcher_menu.cpp
 void LauncherNote(const std::string& text);
+// The launcher can let the game visit all levels by itself, so that it saves their shaders.
+bool LauncherTourRuns();
+const char* LauncherTourStep(bool playing);    // once in every frame. Gives the command for the next level when it is time
+float LauncherTourTurn(bool playing);          // how far the view turns since the last call, in degrees
 """
 
 CPP = r"""// Written by the launcher before each recompile.
@@ -215,7 +232,10 @@ CPP = r"""// Written by the launcher before each recompile.
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -294,6 +314,112 @@ void ApplyWrites() {
 }
 
 }  // namespace
+
+namespace {
+
+struct Stop {
+  const char *name, *command;
+};
+constexpr int kStops = @STOP_COUNT@;
+constexpr Stop stops[kStops + 1] = {
+@STOPS@
+};
+
+// Each level gets the time to load, then some seconds in which the view turns around once. The launcher reads how far it is.
+class Tour {
+ public:
+  Tour() {
+    const char* const place = std::getenv("XENO360_PRELOAD");
+    if (place && *place && kStops > 0) {
+      place_ = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(place)));
+      runs_ = true;
+    }
+  }
+
+  bool Runs() const { return runs_; }
+
+  const char* Step(bool playing) {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point now = Clock::now();
+    if (!runs_ || at_ >= kStops) {
+      return nullptr;
+    }
+    if (at_ < 0) {
+      if (began_ == Clock::time_point{}) {
+        began_ = now;
+        Report("start");
+      }
+      return now - began_ > std::chrono::seconds(15) ? Next(now) : nullptr;      // the game shows its logos first
+    }
+    const float passed = std::min(std::chrono::duration<float>(now - last_).count(), 0.25f);
+    last_ = now;
+    if (playing && now - began_ > std::chrono::seconds(4)) {       // the level before it may still run for a moment
+      stayed_ += passed;
+    }
+    if (stayed_ >= 25.0f) {
+      ++reached_;
+      return Next(now);
+    }
+    if (now - began_ > std::chrono::seconds(110)) {
+      if (reached_ == 0 && at_ >= 1) {         // the game does not take the commands
+        at_ = kStops;
+        Report("failed");
+        return nullptr;
+      }
+      return Next(now);
+    }
+    return nullptr;
+  }
+
+ private:
+  const char* Next(std::chrono::steady_clock::time_point now) {
+    ++at_;
+    began_ = last_ = now;
+    stayed_ = 0.0f;
+    if (at_ >= kStops) {
+      Report("done");
+      return nullptr;
+    }
+    Report(stops[at_].name);
+    return stops[at_].command;
+  }
+
+  void Report(const char* text) const {
+    std::ofstream(place_, std::ios::binary | std::ios::trunc) << at_ + 1 << "\n" << kStops << "\n" << reached_ << "\n" << text << "\n";
+  }
+
+  std::filesystem::path place_;
+  std::chrono::steady_clock::time_point began_{}, last_{};
+  float stayed_ = 0.0f;
+  int at_ = -1, reached_ = 0;
+  bool runs_ = false;
+};
+
+Tour& TheTour() {
+  static Tour tour;
+  return tour;
+}
+
+}  // namespace
+
+bool LauncherTourRuns() {
+  return TheTour().Runs();
+}
+
+const char* LauncherTourStep(bool playing) {
+  return TheTour().Step(playing);
+}
+
+float LauncherTourTurn(bool playing) {
+  if (!playing || !LauncherTourRuns()) {
+    return 0.0f;
+  }
+  static auto last = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  const float passed = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
+  last = now;
+  return passed * 20.0f;
+}
 
 int LauncherCheatCount() {
   return kCount;
@@ -521,6 +647,12 @@ class Engine {
   void Frame(void* context, uint8_t* memory, LauncherCommand command) {
     ++frames_;
     Player(memory);
+    if (kEntity != 0 && command && LauncherTourRuns()) {
+      const uint32_t client = Load32(memory, kEntity + kClient);
+      if (const char* const text = LauncherTourStep(client >= 0x40000000u && client < 0xC0000000u)) {
+        command(context, memory, text);
+      }
+    }
     Buttons(context, memory, command);
     if (!found) {
       bool needed = wanted;
@@ -592,7 +724,7 @@ class Engine {
       if (client < 0x40000000u || client >= 0xC0000000u || client % 4 != 0) {
         return;                                // no level is loaded
       }
-      const uint32_t bits = (On(kGod) ? 1u : 0u) | (On(kUnseen) ? 4u : 0u);
+      const uint32_t bits = (On(kGod) || LauncherTourRuns() ? 1u : 0u) | (On(kUnseen) ? 4u : 0u);
       const uint32_t flags = Load32(memory, kEntity + kFlags);
       const uint32_t next = (flags & ~(flags_ & ~bits)) | bits;
       if (next != flags) {

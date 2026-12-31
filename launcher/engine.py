@@ -272,6 +272,9 @@ REX_HOOK_RAW(sub_@ADDRESS@) {
   const u32 client = REX_LOAD_U32(ctx.r3.u32 + @CLIENT@u);
   __imp__sub_@ADDRESS@(ctx, base);
   if (client == 0) {                           // the first player. A second one uses a controller
+    if (const f32 turn = LauncherTourTurn(true); turn != 0.0f) {
+      REX_STORE_U32(output + 4, std::bit_cast<u32>(std::bit_cast<f32>(REX_LOAD_U32(output + 4)) + turn));
+    }
     LauncherAddMouse(base, output, 0x@STATE@u);
   }
 }

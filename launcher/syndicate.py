@@ -24,6 +24,7 @@ LEVELS = (("Training 1", "S00_Tutorial1"), ("Training 2", "S00_Tutorial2"), ("Tr
           ("Downzone, part 1", "S09_DOWNZONE01"), ("Downzone, part 2", "S09_DOWNZONE02"), ("Downzone, part 3", "S11_DOWNZONE01"),
           ("Downzone, part 4", "S11_DOWNZONE02"), ("Human Resources", "S13_HUMANRESOURCES"), ("Rising Force, part 1", "S15_RISINGFORCE01"),
           ("Rising Force, part 2", "S15_RISINGFORCE02"), ("Rising Force, part 3", "S16_RISINGFORCE"), ("Datacore", "S16_DATACORE"))
+STOPS = tuple((name, f"map('{id_}')") for name, id_ in LEVELS)          # where the game goes to save shaders
 WEAPONS = (("Bullhammer", "bullhammer"), ("Razorback M786", "RazorbackM786"), ("TAR-39", "TAR39"), ("TAR-39 with scope", "TAR39_scoped"),
            ("UMK Mark IV", "UMKMarkIV"), ("Gauss gun", "GaussGun"), ("Kusanagi", "Kusanagi"), ("Kusanagi sniper", "Kusanagi_sniper"),
            ("CQC-11", "CQC11"), ("Swarm", "swarm"), ("LAWS", "laws"), ("Minigun", "minigun"), ("COIL", "coil"), ("Sniper rifle", "sniperrifle"),
@@ -184,7 +185,7 @@ class Player {
     health = std::clamp(static_cast<int>(static_cast<i16>(REX_LOAD_U16(block + kHealth))) * 100 / full, 0, 100);
     Weapon(base, REX_LOAD_U32(block + kWeapon));
 
-    const u32 wanted = On(kGod) ? kGodMode | kNoDamage : 0;
+    const u32 wanted = On(kGod) || LauncherTourRuns() ? kGodMode | kNoDamage : 0;
     const u32 flags = REX_LOAD_U32(block + kFlags);
     const u32 next = (flags & ~(flags_ & ~wanted)) | wanted;
     if (next != flags) {
@@ -314,6 +315,9 @@ void Send(PPCContext& ctx, u8* base, u32 game, std::string_view text) {
 }
 
 void Commands(PPCContext& ctx, u8* base, u32 game) {
+  if (const char* const text = LauncherTourStep(Playing())) {
+    Send(ctx, base, game, text);
+  }
   for (const Order& order : kOrders) {
     if (!On(order.cheat)) {
       continue;
@@ -437,6 +441,9 @@ void Look(u8* base, u32 client) {
   const i64 now = Now();
   const bool resumed = now - last > 250;
   last = now;
+  if (const f32 turn = LauncherTourTurn(Playing()); turn != 0.0f) {
+    REX_STORE_U32(client + kYaw, Bits(Float(REX_LOAD_U32(client + kYaw)) + turn * kUnits));
+  }
   if (settings.mnk_mode.Get() && !settings.mnk_mouse.Get()) {
     const auto motion = input->TakeMotion();
     if (!resumed && Usable(*input) && (motion.dx != 0.0f || motion.dy != 0.0f)) {      // what the mouse did in a menu does not turn the view
