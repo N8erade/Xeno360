@@ -621,11 +621,6 @@ class Window(QMainWindow):
         self.jobs.setAccessibleName("Compile jobs")
         self.jobs.valueChanged.connect(self.jobs_changed)
         row.addWidget(self.jobs)
-        row.addSpacing(24)
-        self.force = QCheckBox("Continue past analysis errors")
-        self.force.setToolTip("Builds even if parts of the game's code were not understood. The game can crash there.")
-        self.force.toggled.connect(self.force_changed)
-        row.addWidget(self.force)
         row.addStretch(1)
         copy = QPushButton("Copy log")
         copy.clicked.connect(lambda: QApplication.clipboard().setText(self.log_view.toPlainText()))
@@ -825,10 +820,9 @@ class Window(QMainWindow):
         self.jobs.blockSignals(True)
         self.jobs.setValue(self.game.jobs or suggested_jobs())
         self.jobs.blockSignals(False)
-        self.force.blockSignals(True)
-        self.force.setChecked(self.game.force)
-        self.force.blockSignals(False)
-        self.log_view.setPlainText("\n".join(self.logs.get(self.game.id, [])))
+        if self.game.id not in self.logs:      # the log of the last recompile is kept with the game
+            self.logs[self.game.id] = self.game.last_log()
+        self.log_view.setPlainText("\n".join(self.logs[self.game.id]))
         self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
         self.refresh_game()
         self.library_nav.setChecked(True)
@@ -1349,10 +1343,6 @@ class Window(QMainWindow):
         self.game.jobs = value
         self.game.save()
 
-    def force_changed(self, value):
-        self.game.force = value
-        self.game.save()
-
     # -- recompiling ---------------------------------------------------------------
     def main_action(self):
         if self.building == self.game.id:
@@ -1482,6 +1472,7 @@ class Window(QMainWindow):
         self.show_cover(game)                  # the first start brings the game's picture
         game.save()
         reason = game.learn_from_crash() if code else ""
+        mending = game.learned and bool(reason) and self.game is game and not self.building and self.tools_ready
         reason = reason or (game.crash_reason() if code or seconds < 60 else "")
         if self.game is game:
             self.load_content()
@@ -1493,6 +1484,11 @@ class Window(QMainWindow):
                 self.log_view.setPlainText("\n".join(self.logs[game_id]))
                 self.log_view.moveCursor(self.log_view.textCursor().MoveOperation.End)
                 self.open_tab("Log")
+            if mending:                        # only a few files change, so this is much quicker than the first time
+                self.start_build()
+                self.say(game_id, "The game reached code that the recompiler had missed. The launcher is adding it now. "
+                                  "Press Play again when it is done. Some games need this several times.")
+                return
             self.say(game_id, reason or f"The game stopped with an error (code {code}) after "
                               f"{seconds:.0f} seconds. The end of its log is below.", True)
         else:

@@ -22,7 +22,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE)]
 import make_test_xex as maker
 from unittest import mock
 
-from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, move, pacing, pad, pcinput, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
+from launcher import VERSION, cheats, community, compat, content, engine, gamefiles, ingame, known_games, mend, missing, move, pacing, pad, pcinput, pictures, ppc, repairs, settings, shaders, toolchain, update, wide
 from launcher.project import BuildError, Builder, Library, default_home, slug, portable_home
 from launcher.toolchain import Cancelled, Toolchain
 
@@ -54,6 +54,23 @@ class GameFiles(Base):
         iso.write_bytes(maker.gdfx([("Engine.dll", maker.xex(dll=True)), ("default.xex", maker.xex(0xABCD0001))]))
         source = gamefiles.identify(iso)
         self.assertEqual((source.kind, source.title_id, source.modules), ("disc", "ABCD0001", ["Engine.dll"]))
+
+    def test_program_under_another_name(self):
+        iso = self.dir / "a" / "game.iso"
+        iso.parent.mkdir()
+        iso.write_bytes(maker.gdfx([("readme.txt", b"x"), ("Main.xex", maker.xex(0xABCD0002))]))
+        source = gamefiles.identify(iso.parent)                    # a folder that holds just the disc image
+        self.assertEqual((source.kind, source.entry, source.title_id), ("disc", "Main.xex", "ABCD0002"))
+        other = self.dir / "b"
+        other.mkdir()
+        (other / "Game.xex").write_bytes(maker.xex())
+        self.assertEqual(gamefiles.identify(other).entry, "Game.xex")
+        (other / "Second.xex").write_bytes(maker.xex())
+        with self.assertRaisesRegex(gamefiles.GameFileError, "2 possible games"):
+            gamefiles.identify(other)
+        (self.dir / "x.zip").write_bytes(b"PK\x03\x04" + bytes(100))
+        with self.assertRaisesRegex(gamefiles.GameFileError, "Unpack it"):
+            gamefiles.identify(self.dir / "x.zip")
 
     def test_rejects_other_files(self):
         (self.dir / "x.iso").write_bytes(b"\0" * 100000)
@@ -299,16 +316,76 @@ class Repairs(Base):
         return f"DEFINE_REX_FUNC(sub_{address}) {{\n" + "".join(f"\t// {x}\n" for x in lines) + tail + "}\n\n"
 
     def test_scan(self):
-        null = "\t\t__builtin_trap(); // ERROR - detected jump to null value\n"
-        switch = "\tswitch (ctx.r10.u32) {\n" + f"\tcase 0:\n{null}\tcase 1:\n{null}" + "\tdefault:\n\t\t__builtin_trap(); // Switch case out of range\n\t}\n"
-        partly = "\tswitch (ctx.r10.u32) {\n\tcase 0:\n\t\tgoto loc_1;\n" + f"\tcase 1:\n{null}" + "\t}\n"
         text = (self.function("82000000", ["mfcr r4", "stfd f14,0(r3)", "stfd f31,136(r3)", "blr "])
-                + self.function("82000100", ["mflr r0", "lfd f14,0(r7)", "lfd f31,136(r7)", "bctr "])
-                + self.function("82000200", ["lwz r3,0(r3)", "mtctr r3", "bctr "], switch)
-                + self.function("82000300", ["mtctr r3", "bctr "], partly))
+                + self.function("82000100", ["mflr r0", "lfd f14,0(r7)", "lfd f31,136(r7)", "bctr "]))
         (self.dir / "x_recomp.0.cpp").write_text(text)
-        self.assertEqual(repairs.scan(self.dir), {"jumps": ["82000208"], "functions": [], "setjmp": "82000000", "longjmp": "82000100"})
+        self.assertEqual(repairs.scan(self.dir), {"setjmp": "82000000", "longjmp": "82000100"})
+        (self.dir / "x_recomp.1.cpp").write_text(text.replace("82000100", "82000200"))         # two of them are a guess
+        self.assertEqual(repairs.scan(self.dir), {})
 
+    def mended(self, functions, extra=()):
+        """The code after the repair, for functions given as (address, lines)."""
+        place = self.dir / "project" / "generated" / "default"
+        place.mkdir(parents=True, exist_ok=True)
+        path = place / "x_recomp.0.cpp"
+        path.write_text('#include "x_funcs.0.h"\n\n' + "".join(f"DEFINE_REX_FUNC(sub_{a}) {{\n\tREX_FUNC_PROLOGUE();\n{body}}}\n\n" for a, body in functions))
+        (place / "x_register.cpp").write_text("\nvoid x() {\n" + "".join(f"  registrar->SetFunction(0x{a}, sub_{a});\n" for a, _ in functions) + "}\n")
+        report = mend.mend(place, extra)
+        return path, report
+
+    def test_a_plain_switch_is_left_alone(self):
+        # Gears of War: Judgment. An unrelated lis r11 above made this look like the address of a table.
+        body = ("\t// lis r11,-32242\n\t// blr \n\treturn;\nloc_82000008:\n\t// addi r11,r11,-347\n\t// cmplwi cr6,r11,44\n"
+                "\t// bgt cr6,0x82000024\n\t// lis r12,-32186\n\t// rlwinm r0,r11,2,0,29\n\t// addi r12,r12,-25496\n\t// lwzx r0,r12,r0\n"
+                "\t// mtctr r0\n\t// bctr \n\tswitch (ctx.r11.u32) {\n\tcase 0:\n\t\tgoto loc_82000008;\n"
+                "\tdefault:\n\t\t__builtin_trap(); // Switch case out of range\n\t}\n")
+        path, report = self.mended([("82000000", body)])
+        self.assertFalse(report)
+        self.assertIn("switch (ctx.r11.u32)", path.read_text())
+        self.assertFalse((self.dir / "project" / "original").exists())
+
+    def test_unclear_jumps_go_by_address(self):
+        null = "\t\t__builtin_trap(); // ERROR - detected jump to null value\n"
+        body = ("\t// addi r9,r11,12288\n\t// lwzx r8,r10,r9\n\t// mtctr r8\n\t// bctr \n\tswitch (ctx.r9.u32) {\n"
+                f"\tcase 0:\n\t\tgoto loc_82000010;\n\tcase 1:\n{null}\tcase 2:\n\t\tREX_MUSTTAIL return sub_82000100(ctx, base);\n"
+                "\tcase 3:\n\t\tgoto loc_82000010;\n"
+                "\tdefault:\n\t\t__builtin_trap(); // Switch case out of range\n\t}\nloc_82000010:\n\t// blr \n\treturn;\n")
+        path, report = self.mended([("82000000", body), ("82000100", "\t// blr \n\treturn;\n")])
+        text = path.read_text()
+        self.assertEqual((report.switches, report.missing), (1, []))
+        self.assertIn("switch (ctx.ctr.u32) {\n\tcase 0x82000010:\n\t\tgoto loc_82000010;\n\tcase 0x82000100:\n\t\tREX_MUSTTAIL", text)
+        self.assertEqual(text.count("case "), 2)
+        self.assertNotIn("__builtin_trap", text)
+
+    def test_branches_into_other_functions(self):
+        first = ("\t// bdnz 0x82000104\n\tif (ctx.ctr.u32 != 0) { /* branch to 0x82000104 outside function */ return; }\n"
+                 "\t// bdz 0x82000100\n\tif (ctx.ctr.u32 == 0) goto loc_82000100;\n"
+                 "\t// beq cr6,0x82000104\n\tif (ctx.cr6.eq) REXCPU_FATAL(\"Unresolved branch from 0x82000008 to 0x82000104\");\n"
+                 "\t// b 0x82000400\n\tREXCPU_FATAL(\"Unresolved call from 0x8200000C to 0x82000400\");\n\treturn;\n")
+        second = "\t// li r3,1\n\tctx.r3.s64 = 1;\n\t// blr \n\treturn;\n"
+        path, report = self.mended([("82000000", first), ("82000100", second)], extra=[0x82000004])
+        text = path.read_text()
+        self.assertEqual((report.branches, report.entries, report.missing), (4, [0x82000004, 0x82000104], [0x82000400]))
+        self.assertIn("if (ctx.ctr.u32 != 0) {\n\t\tlauncher_at_82000104(ctx, base);\n\t\treturn;\n\t}", text)
+        self.assertIn("if (ctx.ctr.u32 == 0) {\n\t\tsub_82000100(ctx, base);\n\t\treturn;\n\t}", text)
+        self.assertIn("\tREX_CALL_INDIRECT_FUNC(0x82000400u);\n\treturn;", text)
+        self.assertIn("\nloc_82000104:\n\t// blr", text)
+        self.assertNotIn("REXCPU_FATAL", text)
+        self.assertIn("SetFunction(0x82000004, launcher_at_82000004);", (path.parent / "x_register.cpp").read_text())
+        # Again, once as it is and once after the SDK wrote its own version. Neither may cause a new compile.
+        before, original = path.stat().st_mtime_ns, (self.dir / "project/original/default/x_recomp.0.cpp").read_text()
+        mend.mend(path.parent, [0x82000004])
+        self.assertEqual((path.read_text(), path.stat().st_mtime_ns), (text, before))
+        path.write_text(original)
+        mend.mend(path.parent, [0x82000004])
+        self.assertEqual((path.read_text(), path.stat().st_mtime_ns), (text, before))
+        self.assertEqual([len(lines) for _, lines in engine.functions(path.parent)], [4, 2])       # the copies are not searched
+
+    def test_missing_console_functions(self):
+        lines = ["lld-link: error: undefined symbol: __imp__XamNew", ">>> referenced by x.obj", "ld.lld: error: undefined symbol: __imp__XamNew",
+                 "a.obj : error LNK2019: unresolved external symbol sub_82001000 referenced in function f", "undefined symbol: std::foo"]
+        self.assertEqual(missing.names(lines), ["__imp__XamNew", "sub_82001000"])
+        self.assertIn("REX_EXTERN(__imp__XamNew) {", missing.source(["__imp__XamNew"]))
 
     def test_a_moved_function_is_found_again(self):
         def body(shift):
@@ -940,29 +1017,49 @@ class FullRecompile(Base):
 
     def test_repairs_are_built_in(self):
         game = self.make()
-        found = {"jumps": ["8200103C"], "setjmp": "82001024", "longjmp": "82001100"}
         log = []
-        with mock.patch("launcher.repairs.scan", lambda path: {**found}):
+        with mock.patch("launcher.repairs.scan", lambda path: {"setjmp": "82001024", "longjmp": "82001100"}):
             Builder(game, TOOLS, log.append).run()
         self.assertTrue(game.ready)
         self.assertEqual(sum(" codegen " in line and line.startswith(">") for line in log), 2)
-        code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
-        self.assertIn("launcher_jump_8200103C(ctx)", code)
-        self.assertIn("ppc_setjmp", code)
+        self.assertIn("ppc_setjmp", (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text())
+        self.assertIn("Done in", game.last_log()[-1])
 
-    def test_table_of_functions_is_not_a_switch(self):
-        place = self.dir / "table"
+    def test_code_that_enters_functions_in_the_middle(self):
+        place = self.dir / "tangled"
         place.mkdir()
-        (place / "default.xex").write_bytes(maker.xex(table=True))
+        (place / "default.xex").write_bytes(maker.xex(tangled=True))
         game = Library(self.dir / "home").add(place)
+        game.repairs = {"jumps": ["820010F0"], "functions": ["820010F8"]}         # what an older launcher noted
         Builder(game, TOOLS, lambda s: None).run()
         self.assertTrue(game.ready)
-        self.assertEqual((game.repairs["jumps"], game.repairs["functions"]), (["82001038"], ["8200103C"]))
-        code = (game.project / "generated/default" / f"{game.id}_recomp.0.cpp").read_text()
-        self.assertIn("launcher_jump_82001038(ctx)", code)
-        self.assertIn("DEFINE_REX_FUNC(sub_8200103C)", code)
-        Builder(game, TOOLS, lambda s: None).run()                # and it stays repaired
-        self.assertEqual(game.repairs["jumps"], ["82001038"])
+        self.assertNotIn("jumps", game.repairs)
+        self.assertEqual(game.fixes["default"], {"0x820010B0": "data"})           # only a pointer leads there
+        generated = game.project / "generated/default"
+        code = (generated / f"{game.id}_recomp.0.cpp").read_text()
+        self.assertNotIn("REXCPU_FATAL", code)
+        self.assertNotIn("outside function", code)
+        self.assertIn("switch (ctx.ctr.u32) {\n\tcase 0x820010F8:", code)
+        self.assertEqual(code.count("\t\tlauncher_at_820010A8(ctx, base);"), 2)
+        built = {p: p.stat().st_mtime_ns for p in (game.project / "out").rglob("*_recomp.*.o*")}
+        Builder(game, TOOLS, lambda s: None).run()                # nothing changed, so nothing is compiled again
+        self.assertEqual({p: p.stat().st_mtime_ns for p in built}, built)
+
+    def test_console_function_the_sdk_does_not_have(self):
+        game = self.make()
+        Builder(game, TOOLS, lambda s: None).run()
+        hooks = game.project / f"src/{game.id}_hooks.cpp"
+        hooks.write_text(hooks.read_text() + "\nREX_EXTERN(__imp__XamNoSuchThing);\nvoid Use(PPCContext& c, u8* b) { __imp__XamNoSuchThing(c, b); }\n"
+                         "void (*volatile use)(PPCContext&, u8*) = Use;\n")
+        Builder(game, TOOLS, lambda s: None).run()
+        self.assertEqual((game.absent, game.ready, game.plain), (["__imp__XamNoSuchThing"], True, ""))
+
+    def test_extras_that_do_not_compile_are_left_out(self):
+        game = self.make()
+        with mock.patch("launcher.engine.scan", lambda *a: {"shapes": {}, "wide": {"x": 1}}), \
+                mock.patch("launcher.wide.source", lambda found: "\nthis is not C++\n"):
+            Builder(game, TOOLS, lambda s: None).run()
+        self.assertEqual((game.ready, game.plain, game.repairs["wide"]), (True, VERSION, {}))
 
     def test_world_at_war_audio_wrapper_compiles(self):
         place = self.dir / "audio"
@@ -1062,10 +1159,14 @@ class FullRecompile(Base):
 
     def test_menu_of_an_older_launcher_is_replaced(self):
         new = ingame.add_to_main("#include <x>\n\nclass App : TitleApp {\n  App() : TitleApp(\"a\", " + ingame.OLD_CLASS)
-        old = new.replace(ingame.NEW_CLASS, ingame.LAST_CLASS).replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "")
+        self.assertIn("LauncherChecking", new)
+        unchecked = new.replace(ingame.NEW_CLASS, ingame.UNCHECKED_CLASS).replace("bool LauncherChecking();\n", "")
+        old = unchecked.replace(ingame.UNCHECKED_CLASS, ingame.LAST_CLASS).replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "")
+        self.assertNotIn("LauncherChecking", unchecked)
         self.assertNotIn("LauncherStartCheats", old)
-        self.assertIn("LauncherAddMenu", old)
-        self.assertEqual(ingame.add_to_main(old), new)
+        for before in (unchecked, old):
+            self.assertIn("LauncherAddMenu", before)
+            self.assertEqual(ingame.add_to_main(before), new)
 
     def test_cancel_then_resume(self):
         game = self.make()

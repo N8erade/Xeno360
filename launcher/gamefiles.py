@@ -12,7 +12,9 @@ GDFX_MAGIC = b"MICROSOFT*XBOX*MEDIA"
 GDFX_OFFSETS = (0x0, 0xFB20, 0x20600, 0x2080000, 0xFD90000)
 SECTOR = 0x800
 PACKAGE_MAGIC = (b"CON ", b"LIVE", b"PIRS")
+PROGRAM_MAGIC = (b"XEX2", b"XEX1")         # XEX1 is from the console's first months
 XEX_EXECUTION_INFO = 0x00040006
+PACKED = {b"PK\x03\x04": "ZIP", b"7z\xbc\xaf": "7-Zip", b"Rar!": "RAR", b"CISO": "CSO", b"CCIM": "CCI", b"\x28\xb5\x2f\xfd": "zstd"}
 CONTENT_KINDS = {0x00000002: "dlc", 0x000B0000: "update"}     # packages that belong to another game
 
 
@@ -41,11 +43,11 @@ class GameSource:
 def _xex_info(read) -> dict:
     """Title ID and disc number. `read(offset, size)` reads from the XEX."""
     head = read(0, 0x18)
-    if head[:4] != b"XEX2":
-        raise GameFileError("That executable is not an Xbox 360 XEX2 file.")
+    if head[:4] not in PROGRAM_MAGIC:
+        raise GameFileError("That executable is not an Xbox 360 program.")
     security, count = struct.unpack_from(">II", head, 0x10)
     digest = read(security + 0x114, 0x14).hex()
-    digest = digest if len(digest) == 40 and digest.strip("0") else ""
+    digest = digest if head[:4] == b"XEX2" and len(digest) == 40 and digest.strip("0") else ""
     if count > 512:
         raise GameFileError("The executable's header is damaged.")
     table = read(0x18, count * 8)
@@ -79,7 +81,7 @@ def _file_reader(handle, base=0, limit=None):
 def _is_xex(path: Path) -> bool:
     try:
         with path.open("rb") as f:
-            return f.read(4) == b"XEX2"
+            return f.read(4) in PROGRAM_MAGIC
     except OSError:
         return False
 
@@ -93,7 +95,7 @@ def _from_folder(folder: Path, entry: str | None = None) -> GameSource:
                 folder, entry = place, hit.name
                 break
         else:
-            raise GameFileError("There is no default.xex in that folder or the folders directly inside it.")
+            return _only_game_in(folder)
     with (folder / entry).open("rb") as f:
         info = _xex_info(_file_reader(f))
     modules = sorted(
@@ -102,6 +104,28 @@ def _from_folder(folder: Path, entry: str | None = None) -> GameSource:
         if p.suffix.lower() == ".dll" and p.is_file() and _is_xex(p)
     )
     return GameSource("folder", folder, entry, name=folder.name, modules=modules, **info)
+
+
+def _only_game_in(folder: Path) -> GameSource:
+    """A folder that holds one disc image, one package or one program under another name."""
+    found = []
+    for path in sorted(p for p in folder.iterdir() if p.is_file()):
+        with path.open("rb") as f:
+            magic = f.read(4)
+        if magic in PROGRAM_MAGIC and path.suffix.lower() != ".dll" or magic in PACKAGE_MAGIC or path.suffix.lower() == ".iso":
+            found.append(path)
+    if len(found) == 1:
+        return identify(found[0])
+    if found:
+        raise GameFileError(f"That folder holds {len(found)} possible games. Choose one of the files instead: "
+                            + ", ".join(p.name for p in found[:6]) + ".")
+    raise GameFileError("There is no default.xex in that folder or the folders directly inside it.")
+
+
+def _main_program(names) -> str | None:
+    """default.xex, or the only program there is."""
+    programs = [name for name in names if name.lower().endswith(".xex")]
+    return next((n for n in programs if n.lower() == "default.xex"), programs[0] if len(programs) == 1 else None)
 
 
 def gdfx_files(handle) -> dict[str, tuple[int, int]]:
@@ -150,7 +174,7 @@ def gdfx_files(handle) -> dict[str, tuple[int, int]]:
 def _from_disc(path: Path) -> GameSource:
     with path.open("rb") as f:
         files = gdfx_files(f)
-        entry = next((n for n in files if n.lower() == "default.xex"), None)
+        entry = _main_program(files)
         if entry is None:
             raise GameFileError("The disc image has no default.xex, so there is no game to recompile on it.")
         offset, size = files[entry]
@@ -159,7 +183,7 @@ def _from_disc(path: Path) -> GameSource:
         for name, (offset, _) in sorted(files.items()):
             if name.lower().endswith(".dll"):
                 f.seek(offset)
-                if f.read(4) == b"XEX2":
+                if f.read(4) in PROGRAM_MAGIC:
                     modules.append(name)
     return GameSource("disc", path, entry, name=path.stem, modules=modules, **info)
 
@@ -185,8 +209,12 @@ def identify(path: Path) -> GameSource:
         raise GameFileError("That file no longer exists.")
     with path.open("rb") as f:
         magic = f.read(4)
-    if magic == b"XEX2":
+    if magic in PROGRAM_MAGIC:
         return _from_folder(path.parent, path.name)
     if magic in PACKAGE_MAGIC:
         return _from_package(path)
+    if magic in PACKED:
+        raise GameFileError(f"That is a compressed file ({PACKED[magic]}). Unpack it first, then add the .iso or folder that comes out.")
+    if magic[:3] == b"XEX":
+        raise GameFileError("That program is in the format of a developer console, which the recompiler cannot read.")
     return _from_disc(path)

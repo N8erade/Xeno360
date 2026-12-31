@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .gamefiles import GameFileError, GameSource, identify
 from .known_games import KNOWN, CodEngine, KnownGame, lookup, patch_manifest, patch_source
-from . import cheats, community, engine, ingame, pacing, pad, pcinput, repairs, shaders, wide
+from . import VERSION, cheats, community, engine, ingame, mend, missing, pacing, pad, pcinput, repairs, shaders, wide
 from .settings import SettingsFile
 from .toolchain import NO_WINDOW, PLATFORM, SDK_VERSION, WINDOWS, Cancelled, Toolchain
 
@@ -25,6 +25,9 @@ FAILED_BINARY = re.compile(r"Analysis failed for '([^']+)'")
 NINJA = re.compile(r"^\[(\d+)/(\d+)\]")
 PHASE = re.compile(r"^\s*phase\s+(.+)$")
 MAX_REPAIRS = 25
+LOG = "recompile.log"                      # in the game's folder
+PATH_LIMIT = 247                           # Windows build tools stop at 260, and the compiler adds 13 for a temporary file
+NO_MEMORY = ("out of memory", "killed", "bad_alloc", "paging file is too small", "insufficient memory", "not enough memory")
 STEPS = ("Set up", "Translate PowerPC to C++", "Configure", "Compile for PC")
 
 
@@ -66,6 +69,21 @@ def slug(name: str) -> str:
     return text if text[0].isalpha() else f"g_{text}"
 
 
+def longest_path(project: Path, id_: str) -> int:
+    """How long the longest path is that the compiler will use."""
+    return len(str(project)) + len(f"/out/build/{PLATFORM}/CMakeFiles/{id_}_recompiled.dir/Release/generated/default/{id_}_recomp.999.cpp.obj")
+
+
+def code_range(generated: Path) -> tuple[int, int]:
+    """Where the game's code starts, and how long it is."""
+    try:
+        header = next(generated.glob("*_pch.h")).read_text("utf-8")
+        base, size = (int(n, 16) for n in CODE_RANGE.findall(header)[:2])
+        return base, size
+    except (OSError, ValueError, StopIteration):
+        return 0, 0
+
+
 def toml_string(text) -> str:
     return json.dumps(str(text).replace("\\", "/"), ensure_ascii=False)
 
@@ -83,8 +101,10 @@ class Game:
     learned: bool = False                              # functions were found while playing, not yet built in
     options: dict[str, bool] = field(default_factory=dict)   # patch id -> on
     jobs: int = 0
-    force: bool = False
-    fixes: dict[str, dict[str, str]] = field(default_factory=dict)   # binary -> address -> "bl", "b" or "run"
+    # binary -> address -> how it was found: "bl", "b", "run", "data", or "in" for one inside another function
+    fixes: dict[str, dict[str, str]] = field(default_factory=dict)
+    absent: list[str] = field(default_factory=list)    # console functions the SDK does not have. See missing.py
+    plain: str = ""                                    # the launcher version whose extras did not compile with this game
     update: dict = field(default_factory=dict)         # the installed title update: id, name, version
     built_update: str = ""                             # id of the update that was recompiled
     built_switches: dict[str, str] = field(default_factory=dict)       # cheats and patches in the program: id -> kind
@@ -287,12 +307,11 @@ class Game:
 
     def _community(self) -> community.Sites:
         """Where the community patches go in this game's code. Known only once the code has been translated."""
-        found = community.patches(self)
+        found = () if self.plain == VERSION else community.patches(self)
         header = self.project / f"generated/default/{self.id}_pch.h"
         if not found or not header.exists():
             return community.Sites()
-        taken = frozenset(site[0] for p in self.known.patches for site in p.sites) | {
-            int(a, 16) for a in self.repairs.get("jumps", [])}
+        taken = frozenset(site[0] for p in self.known.patches for site in p.sites)
         return community.resolve(found, engine.functions(header.parent), header.read_text("utf-8"), taken)
 
     def _switches(self, sites) -> tuple:
@@ -311,17 +330,15 @@ class Game:
         if not hits:
             return ""
         address = int(hits[-1], 16)
-        try:
-            pch = (self.project / f"generated/default/{self.id}_pch.h").read_text("utf-8")
-            base, size = (int(n, 16) for n in CODE_RANGE.findall(pch)[:2])
-        except (OSError, ValueError):
+        base, size = code_range(self.project / "generated/default")
+        if not size:
             return ""
         key = f"0x{address:08X}"
         table = self.fixes.setdefault("default", {})
         known = key in table or key[2:] in self.known.functions
         if address % 4 or not base <= address < base + size or known:
             return f"The game jumped to {key}, which is not a function the launcher can add. This needs a fix made for the game."
-        table[key] = "run"
+        table[key] = "in" if mend.Code(self.project / "generated/default").index().owner(address) else "run"
         self.learned = True
         self.save()
         return ("The game called a function the recompiler had missed. The launcher has added it. "
@@ -380,6 +397,13 @@ class Game:
             return "The game wrote no log."
         return "\n".join(logs[-1].read_text("utf-8", "replace").splitlines()[-lines:])
 
+    def last_log(self) -> list[str]:
+        """What the last recompile said."""
+        try:
+            return (self.folder / LOG).read_text("utf-8", "replace").splitlines()[-20000:]
+        except OSError:
+            return []
+
     def crash_reason(self) -> str:
         """Plain advice for failures the runtime names in its log, or an empty string."""
         log = self.log_tail(400)
@@ -429,8 +453,8 @@ class Game:
         ]
         for name, inside, guest in self.binaries():
             fixes = self.project / f"found_{name}.toml"
-            lines = ["# Functions the analysis missed. bl = called directly, b = jumped to (best guess), run = found while playing.", "[functions]"]
-            lines += [f"{address} = {{}}  # {how}" for address, how in sorted(self.fixes.get(name, {}).items())]
+            lines = ["# Functions the analysis missed. bl = called directly, b = jumped to, run = found while playing, data = found in the game's data.", "[functions]"]
+            lines += [f"{address} = {{}}  # {how}" for address, how in sorted(self.fixes.get(name, {}).items()) if how != "in"]
             _write_if_changed(fixes, "\n".join(lines) + "\n")
             includes = [fixes.name]
             if guest:
@@ -448,9 +472,6 @@ class Game:
                 if self.sites.hooks:
                     _write_if_changed(self.project / "community.toml", community.manifest(self.sites))
                     includes.append("community.toml")
-                if self._jumps():
-                    _write_if_changed(self.project / "repairs.toml", repairs.manifest(self._jumps()))
-                    includes.append("repairs.toml")
                 includes.append(custom.name)
             out += [
                 f"file_path = {toml_string(self._host_path(inside))}",
@@ -463,15 +484,6 @@ class Game:
                     out += [f"setjmp_address = 0x{self.repairs['setjmp']}", f"longjmp_address = 0x{self.repairs['longjmp']}"]
         _write_if_changed(self.manifest, "\n".join(out) + "\n")
         self._write_source()
-
-    def _jumps(self) -> dict:
-        """The table jumps to repair, without those a fix for this game already replaces."""
-        code = self._replacements()
-        handled = {int(a, 16) for a in re.findall(r"REX_HOOK_RAW\(sub_([0-9A-F]{8})\)", code)
-                   if f"__imp__sub_{a}" not in code}
-        jumps = [j for j in self.repairs.get("jumps", []) if not any(0 <= int(j, 16) - h < 0x200 for h in handled)]
-        functions = self.repairs.get("functions", [])
-        return {"jumps": jumps, "functions": functions} if jumps or functions else {}
 
     def _replacements(self) -> str:
         """C++ for the functions this game needs changed, at the places they have in this build."""
@@ -503,7 +515,7 @@ class Game:
         _write_if_changed(self.project / "src/launcher_cheats.h", cheats.HEADER)
         _write_if_changed(self.project / name, "// Written by the launcher for this exact game.\n\n" + header
                           + '#include "launcher_cheats.h"\n' + self._replacements() + patch_source(self.known.patches, number)
-                          + (community.HELPERS + patches if patches else "") + repairs.source(self._jumps()))
+                          + (community.HELPERS + patches if patches else ""))
         cmake = self.project / "CMakeLists.txt"
         text = cmake.read_text("utf-8")
         hooks = f"src/{self.id}_hooks.cpp"
@@ -518,9 +530,10 @@ class Game:
         _write_if_changed(self.project / menu, f'#include "generated/default/{self.id}_pch.h"\n'
                           + ingame.source(self.name, self.supports))
         _write_if_changed(self.project / system, pacing.SYSTEM_SOURCE)
-        controller = "src/launcher_pad.cpp"
+        controller, absent = "src/launcher_pad.cpp", "src/launcher_missing.cpp"
+        _write_if_changed(self.project / absent, header + missing.source(self.absent))
         _write_if_changed(self.project / controller, pad.CODE if self.has_weapon else pad.NO_CODE)
-        for extra in (menu, system, switches, controller):
+        for extra in (menu, system, switches, controller, absent):
             if extra not in text:
                 text = text.replace(name, f"{name} {extra}", 1)
         if "SDL3::SDL3" not in text:                    # the controller code talks to it. It comes with the SDK
@@ -566,6 +579,8 @@ class Library:
                 return game
         name = (name or source.name).strip() or "Xbox 360 game"
         base = game_id = slug(name)
+        while WINDOWS and len(base) > 8 and longest_path(self.root / f"{base}_2" / "project", f"{base}_2") >= PATH_LIMIT:
+            base = game_id = base[:-1].rstrip("_")
         number = 2
         while (self.root / game_id).exists():
             game_id, number = f"{base}_{number}", number + 1
@@ -661,41 +676,80 @@ class Builder:
         return code, lines
 
     def run(self):
+        """Recompiles the game. Everything that is said also goes into a file, for when it has to be looked at later."""
+        self.game.folder.mkdir(parents=True, exist_ok=True)
+        say = self.on_log
+        with (self.game.folder / LOG).open("w", encoding="utf-8", errors="replace") as file:
+            def log(line):
+                file.write(f"{line}\n")
+                say(line)
+            self.on_log = log
+            log(f"Xeno360 {VERSION}, SDK {SDK_VERSION}: {self.game.name}, {self.game.source.kind_label.lower()}, title "
+                f"{self.game.source.title_id or '?'}, media {self.game.source.media_id or '?'}, version {self.game.source.version or '?'}")
+            try:
+                self._recompile()
+            except BuildError as error:
+                log(f"Launcher: {error}")
+                raise
+            finally:
+                self.on_log = say
+
+    def _recompile(self):
         game = self.game
         started = time.time()
         game.project.mkdir(parents=True, exist_ok=True)
         if not game.source.root.exists():
             raise BuildError(f"The game files are no longer at {game.source.root}. Use More > Game files have moved.")
-
         if game.update and not (game.patched / (game.source.entry + "p")).exists():
             raise BuildError("The files of the title update are gone. Remove the update on the Updates and DLC tab, or add it again.")
         if game.locked:
             raise BuildError(LOCKED)
+        if WINDOWS and (length := longest_path(game.project, game.id)) >= PATH_LIMIT:
+            raise BuildError(f"The folder that Xeno360 is in has too long a path for the Windows compiler, by {length - PATH_LIMIT + 1} "
+                             "characters. Move the whole folder somewhere shorter, for example D:\\Xeno360, and try again.")
+        if game.built_with and game.built_with != SDK_VERSION:
+            game.absent = []                                # a newer SDK can have them
         self.on_step(0, "")
         if not (game.project / "CMakeLists.txt").exists():
             code, _ = self._run([self.tools.rexglue, "init", "--project-name", game.id,
                                  "--project-root", game.project], game.project)
             if code:
                 raise BuildError("The SDK could not create the project. The log has the reason.")
+        for name in ("jumps", "functions"):                 # how launchers before 1.5 repaired table jumps. See mend.py
+            game.repairs.pop(name, None)
         game.locate_patches()
         game.write_manifest()
 
         self.on_step(1, "")
         self._translate()
+        self._look_around()
+        self._compile()
+        self._check()
+        if not game.program.exists():
+            raise BuildError("The compile finished but made no program. The log has the details.")
+        game.built, game.built_with, game.built_fixes = time.time(), SDK_VERSION, game.known.version
+        game.learned, game.built_update = False, game.update.get("id", "")
+        game.built_cheats = cheats.signature(game)
+        game.built_switches = {s.id: s.kind for s in game._switches(game.sites)}
+        game.save()
+        self.on_log(f"Done in {time.time() - started:.0f} seconds: {game.program}")
+
+    def _look_around(self):
+        """Finds the places in the game's code that the launcher's own features need, and translates again when they change it."""
+        game = self.game
         generated = game.project / "generated" / "default"
         found = repairs.scan(generated)
-        located = engine.scan(generated, {part.address: part.shape for part in game.known.parts})
-        located = {"aim": {}, "pacing": {}, "cod": {}, "events": "", "wide": {}, "pc": {}, **located}
-        for part in game.known.parts:
-            if part.address not in located["shapes"] and not game.exact:
-                self.on_log(f"Launcher: the function at {part.address} was not found in this version, so its fix is left out.")
-        for kind in ("jumps", "functions"):              # repaired ones no longer show, so keep them
-            found[kind] = sorted({*game.repairs.get(kind, []), *found.get(kind, [])})
+        located = {"aim": {}, "pacing": {}, "cod": {}, "events": "", "wide": {}, "pc": {}, "shapes": {}}
+        if game.plain != VERSION:
+            located |= engine.scan(generated, {part.address: part.shape for part in game.known.parts})
+            for part in game.known.parts:
+                if part.address not in located["shapes"] and not game.exact:
+                    self.on_log(f"Launcher: the function at {part.address} was not found in this version, so its fix is left out.")
         merged = {**game.repairs, **found, **located}
         if bool(located["aim"]) != game.native_mouse:
             game.settings.set("mouse_mode", not located["aim"])
         if merged != game.repairs:
-            before = (game.manifest.read_text("utf-8"), game._jumps())
+            before = game.manifest.read_text("utf-8")
             game.repairs = merged
             game.save()
             game.write_manifest()
@@ -710,10 +764,8 @@ class Builder:
                             "Launcher: did not find the player in this version of the game, so it has no cheats.")
             if located["aim"]:
                 self.on_log("Launcher: found how this game turns the view, so the mouse can aim directly.")
-            if before != (game.manifest.read_text("utf-8"), game._jumps()):
-                parts = (["script error recovery"] if "setjmp" in merged else []) + (
-                    [f"{len(merged['jumps'])} table jump(s)"] if merged["jumps"] else [])
-                self.on_log(f"Launcher: repairing {' and '.join(parts)}, then translating again.")
+            if before != game.manifest.read_text("utf-8"):
+                self.on_log("Launcher: repairing script error recovery, then translating again.")
                 self._translate()
         if game.locate_patches():
             self.on_log("Launcher: adding the community patches, then translating again.")
@@ -722,39 +774,138 @@ class Builder:
         game.left_out = dict(game.sites.left_out)
         game.write_manifest()
 
-        self.on_step(2, "")
-        clang = Path(self.tools.clang() or "clang++")
-        game.forget_old_build(clang)
-        compiler_c = clang.with_name(clang.name.replace("clang++", "clang"))
-        code, lines = self._run(["cmake", "--preset", PLATFORM,
+    # -- compiling -----------------------------------------------------------
+    def _compile(self):
+        """Compiles the program. A failure that the launcher knows a way around is repaired, and compiling goes on."""
+        game = self.game
+        jobs = game.jobs or suggested_jobs()
+        for _ in range(MAX_REPAIRS):
+            self.on_step(2, "")
+            clang = Path(self.tools.clang() or "clang++")
+            game.forget_old_build(clang)
+            compiler_c = clang.with_name(clang.name.replace("clang++", "clang"))
+            code, _ = self._run(["cmake", "--preset", PLATFORM,
                                  f"-DCMAKE_PREFIX_PATH={self.tools.sdk.as_posix()}",
                                  f"-DCMAKE_C_COMPILER={compiler_c.as_posix()}",
                                  f"-DCMAKE_CXX_COMPILER={clang.as_posix()}"], game.project)
-        if code:
-            raise BuildError("CMake could not configure the project. Check the Setup page, then read the log.")
-
-        self.on_step(3, "")
-        code, lines = self._run(["cmake", "--build", "--preset", f"{PLATFORM}-release",
-                                 "--parallel", game.jobs or suggested_jobs()], game.project)
-        if code:
-            text = "\n".join(lines[-400:]).lower()
-            if "out of memory" in text or "killed" in text:
-                raise BuildError("The compiler ran out of memory. Set fewer compile jobs on this page and try again.")
+            if code:
+                raise BuildError("CMake could not configure the project. Check the Setup page, then read the log.")
+            self.on_step(3, "")
+            code, lines = self._run(["cmake", "--build", "--preset", f"{PLATFORM}-release", "--parallel", jobs], game.project)
+            if not code:
+                return
+            text = "\n".join(lines[-1500:]).lower()
+            if any(sign in text for sign in NO_MEMORY):
+                if jobs == 1:
+                    raise BuildError("The compiler ran out of memory. Close other programs and try again.")
+                jobs = max(1, jobs // 2)
+                self.on_log(f"Launcher: the compiler ran out of memory. Going on with {jobs} at a time.")
+                continue
             if "no space left" in text or "not enough space" in text:
                 raise BuildError("The disk is full. A large game can need 20 GB or more while it compiles.")
             if "failed to write output" in text:
                 raise BuildError(LOCKED)
-            raise BuildError("The generated code did not compile. The first line with “error:” in the log is the cause.")
-        if not game.program.exists():
-            raise BuildError("The compile finished but made no program. The log has the details.")
-        game.built, game.built_with, game.built_fixes = time.time(), SDK_VERSION, game.known.version
-        game.learned, game.built_update = False, game.update.get("id", "")
-        game.built_cheats = cheats.signature(game)
-        game.built_switches = {s.id: s.kind for s in game._switches(game.sites)}
-        game.save()
-        self.on_log(f"Done in {time.time() - started:.0f} seconds: {game.program}")
+            if absent := [name for name in missing.names(lines) if name not in game.absent]:
+                game.absent = sorted({*game.absent, *absent})
+                game.save()
+                game.write_manifest()
+                self.on_log(f"Launcher: the SDK does not have {len(absent)} console function(s) that this game names "
+                            f"({', '.join(absent[:5])}). Adding stand-ins and going on.")
+                continue
+            if game.plain != VERSION:
+                game.plain = VERSION
+                self.on_log("Launcher: that did not compile. Trying again without the launcher's extra features for this game.")
+                self._look_around()
+                continue
+            break
+        raise BuildError("The generated code did not compile, also not without the launcher's own features. The first line with "
+                         "“error:” in the log is the cause. The log is also in the game's folder, as recompile.log.")
 
+    def _check(self):
+        """Lets the finished program look through the game's data for functions that were missed, so they do not end it later."""
+        for _ in range(3):
+            added = self._look_for_functions()
+            if not added:
+                return
+            self.on_log(f"Launcher: found {added} function(s) that the game only reaches through its data. Adding them.")
+            self.game.save()
+            self.game.write_manifest()
+            self.on_step(1, "")
+            self._translate()
+            self._compile()
+
+    def _look_for_functions(self) -> int:
+        game = self.game
+        if "LauncherChecking" not in (game.project / "src/main.cpp").read_text("utf-8"):
+            return 0                                        # someone's own main.cpp, which would start the game
+        result = game.folder / "check.txt"
+        result.unlink(missing_ok=True)
+        try:
+            with self._lock:
+                self._process = subprocess.Popen(
+                    game.play_command(), cwd=game.folder, env={**game.play_env(), "XENO360_CHECK": str(result)}, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, start_new_session=not WINDOWS)
+            self._process.wait(120)
+            lines = result.read_text("utf-8").split()
+        except (OSError, subprocess.TimeoutExpired):
+            if self._process and self._process.poll() is None:
+                self._process.kill()
+                self._process.wait()
+            if self._stop.is_set():
+                raise Cancelled from None
+            self.on_log("Launcher: the check for missed functions did not finish. The game can still work.")
+            return 0
+        finally:
+            result.unlink(missing_ok=True)
+        if self._stop.is_set():
+            raise Cancelled
+        generated = game.project / "generated" / "default"
+        table = game.fixes.setdefault("default", {})
+        code = mend.Code(generated)
+        found = [a for a in (int(line, 16) for line in lines) if a not in code.names and f"0x{a:08X}" not in table]
+        labels = mend.switch_labels(generated) if found else set()
+        found = [a for a in found if a not in labels]
+        if not found:
+            return 0
+        code.index()
+        for address in found:
+            table[f"0x{address:08X}"] = "in" if code.owner(address) else "data"
+        return len(found)
+
+    # -- translating ---------------------------------------------------------
     def _translate(self):
+        """Translates the game to C++ and repairs what the SDK could not work out."""
+        for _ in range(MAX_REPAIRS):
+            self._generate()
+            if not self._mend():
+                return
+
+    def _mend(self) -> int:
+        """Repairs the generated code. Returns how many new functions have to be translated for it."""
+        game = self.game
+        added = 0
+        for name, _, _ in game.binaries():
+            folder = game.project / "generated" / name
+            if not folder.exists():
+                continue
+            table = game.fixes.setdefault(name, {})
+            report = mend.mend(folder, [int(a, 16) for a, how in table.items() if how == "in"])
+            if report:
+                self.on_log(f"Launcher: repaired {report.branches} branch(es) and {report.switches} table jump(s) in {name}"
+                            + (f", with {len(report.entries)} new way(s) into functions." if report.entries else "."))
+            base, size = code_range(folder)
+            for address in report.missing:
+                key = f"0x{address:08X}"
+                if base <= address < base + size and not address % 4 and table.get(key) in (None, "in"):
+                    table[key] = "b"
+                    added += 1
+        if added:
+            game.save()
+            game.write_manifest()
+            self.on_log(f"Launcher: {added} place(s) the game jumps to are in no function. Adding them and translating again.")
+        return added
+
+    def _generate(self):
         game = self.game
         for attempt in range(MAX_REPAIRS + 1):
             args = [self.tools.rexglue, "codegen", game.manifest]
@@ -767,16 +918,12 @@ class Builder:
             game.save()
             game.write_manifest()
             self.on_log(f"Launcher: the analysis missed {added} function(s). Added them and trying again.")
-        if game.force:
-            self.on_log("Launcher: continuing past the remaining errors, as you asked. The game may crash.")
+        text = "\n".join(lines)
+        if "ANALYSIS ERRORS" in text:
+            self.on_log("Launcher: some of this game's code is still unclear. Going on without it. The game can stop if it gets there.")
             code, _ = self._run([*args, "--force"], game.project)
             if code == 0:
                 return
-        text = "\n".join(lines)
-        if "ANALYSIS ERRORS" in text:
-            raise BuildError(
-                "The recompiler could not work out part of this game's code. It needs entries added by hand in "
-                "custom.toml (see the README). You can also turn on “Continue past analysis errors” and try again.")
         if game.update and "patch" in text.lower():
             raise BuildError("The title update could not be applied to your copy of the game. It is probably for another "
                              f"edition. Remove it, or use the one for media ID {game.source.media_id}.")

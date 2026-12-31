@@ -194,10 +194,21 @@ a USB drive. You can also drop them on the window. The launcher keeps the ones m
 
 ## What the launcher repairs by itself
 
-- **Script error recovery and table jumps.** After translating a game, the launcher looks for two patterns that the
-  recompiler gets wrong in many games, fixes them, and translates again.
-- **Missed functions.** If a game stops because it called a function the recompiler had missed, the launcher adds it
-  and asks you to recompile. Some games need this several times.
+- **Jumps the SDK does not follow.** Some games jump into the middle of other functions, or use jump tables that the SDK
+  reads the wrong way. The launcher rewrites those places so they go where the console would go. See `launcher/mend.py`.
+- **Missed functions.** After compiling, the launcher starts the program once without a window. It looks through the
+  game's data for functions that were missed, and adds them. If the game still reaches one, the launcher adds it and
+  recompiles by itself. Press Play again afterwards. Some games need this several times.
+- **Script error recovery.** The launcher finds `setjmp` and `longjmp`, which many game engines need, and tells the SDK.
+- **Console functions that the SDK does not have.** They get stand-ins that do nothing, so the game can still be built.
+- **A compile that fails.** The launcher goes on with fewer jobs when memory runs out, and without its own extra
+  features when those do not fit the game.
+
+A game that recompiles does not have to play. How well it plays depends on the ReXGlue runtime, which stands in for the
+console's graphics, sound and system. The Compatibility page shows what others have reported.
+
+The log of the last recompile is on the game's Log tab and in its folder, as `recompile.log`.
+
 - **Memory limit.** If a game closes because it ran out of memory, the launcher removes the limit. Press Play again.
 
 ## Games with extra fixes

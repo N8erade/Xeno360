@@ -37,7 +37,7 @@ def words():
     return entry, total
 
 
-def pe_image(BASE=BASE, first_call=None, table=False, processor=False, command=b"", view=False):
+def pe_image(BASE=BASE, first_call=None, table=False, processor=False, command=b"", view=False, tangled=False):
     entry, total = words()
     img = bytearray(0x10000)
     img[0:2] = b"MZ"
@@ -108,6 +108,8 @@ def pe_image(BASE=BASE, first_call=None, table=False, processor=False, command=b
         struct.pack_into("<I", img, sec + 116, 0x40000040)
     if view:
         _view_program(img, BASE, pe, opt, sec)
+    if tangled:
+        _tangled_program(img, BASE, pe, opt, sec)
     return bytes(img)
 
 
@@ -117,6 +119,41 @@ def _d(op, a, b, value):
 
 def _mr(to, source):
     return 31 << 26 | source << 21 | to << 16 | source << 11 | 444 << 1
+
+
+def _tangled_program(img, BASE, pe, opt, sec):
+    """Code that goes into the middle of other functions in every way there is. It reads from null when a sum is wrong."""
+    first, second, third, fourth = CODE + 0x80, CODE + 0xA0, CODE + 0xC0, CODE + 0xE0
+    middle, last, table = second + 8, second + 16, 0x3000
+
+    def go(at, to, call=0):
+        return 18 << 26 | (to - at) & 0x3FFFFFC | call
+
+    main = [0x7C0802A6, 0x90010008, _d(37, 1, 1, -96), _d(14, 3, 0, 3), 0x7C6903A6, _d(14, 3, 0, 0)]       # ctr = 3, r3 = 0
+    main.append(go(CODE + 4 * len(main), first, 1))                       # 0 + 1 + 10
+    main.append(_d(11, 24, 3, 11))
+    main.append(go(CODE + 4 * len(main), third, 1))                       # + 10
+    main.append(_d(14, 4, 0, 1))
+    main.append(go(CODE + 4 * len(main), fourth, 1))                      # + 200
+    main += [_d(15, 11, 0, BASE >> 16), _d(32, 11, 11, table + 16), 0x7D6903A6, 0x4E800421,              # + 1000
+             _d(11, 24, 3, 1221), 0x419A0008, _d(32, 3, 0, 16), _d(14, 1, 1, 96), _d(32, 0, 1, 8), 0x7C0803A6, 0x4E800020]
+    parts = {CODE: main,
+             first: [_d(14, 3, 3, 1), 0x42000000 | (middle - first - 4) & 0xFFFC, 0x4E800020],            # bdnz into another function
+             second: [_d(14, 3, 0, 100), 0x48000004, _d(14, 3, 3, 10), 0x4E800020, _d(14, 3, 3, 1000), 0x4E800020],
+             third: [0x419A0000 | (middle - third) & 0xFFFC, 0x4E800020],                                 # beq into another function
+             fourth: [_d(15, 11, 0, BASE >> 16), 0x548A103A, _d(14, 9, 11, table), 0x7D0A482E, 0x7D0903A6, 0x4E800420,
+                      _d(14, 3, 3, 100), 0x4E800020, _d(14, 3, 3, 200), 0x4E800020]}                      # a table the wrong way round
+    img[CODE:CODE + 0x200] = bytes(0x200)
+    for number, (at, code) in enumerate(parts.items()):
+        struct.pack_into(f">{len(code)}I", img, at, *code)
+        struct.pack_into(">II", img, PDATA + number * 8, BASE + at, len(code) << 8 | 1 << 30)
+    struct.pack_into("<I", img, opt + 96 + 3 * 8 + 4, 8 * len(parts))
+    struct.pack_into(">2I", img, table, BASE + fourth + 24, BASE + fourth + 32)
+    struct.pack_into(">I", img, table + 16, BASE + last)                  # only the data knows this place
+    struct.pack_into("<H", img, pe + 6, 3)
+    img[sec + 80:sec + 86] = b".rdata"
+    struct.pack_into("<IIII", img, sec + 88, 0x100, 0x3000, 0x100, 0x3000)
+    struct.pack_into("<I", img, sec + 116, 0x40000040)
 
 
 def _view_program(img, BASE, pe, opt, sec):
@@ -209,9 +246,9 @@ def package(files, kind, title_id, name, media=0, version=0, rights=0xFFFFFFFF, 
     return bytes(head) + bytes(hashes) + b"".join(blocks)
 
 
-def xex(title_id=0x54455354, base=BASE, first_call=None, dll=False, digest=bytes(20), media=0, version=0, table=False, processor=False, command=b"", view=False):
+def xex(title_id=0x54455354, base=BASE, first_call=None, dll=False, digest=bytes(20), media=0, version=0, table=False, processor=False, command=b"", view=False, tangled=False):
     BASE = base
-    image = pe_image(base, first_call, table, processor, command, view)
+    image = pe_image(base, first_call, table, processor, command, view, tangled)
     fmt = struct.pack(">IHH", 8, 0, 0)
     execinfo = bytearray(0x18)
     struct.pack_into(">II", execinfo, 0, media, version)

@@ -12,6 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import pacing, pcinput, wide
+from .mend import COPIES
 from .repairs import COMMENT, FUNCTION
 
 IMMEDIATE = {"lis", "addis", "addi", "ori", "lwz", "lwzu", "lfs", "lfd", "lbz", "lhz", "stw", "stfs", "stb", "sth"}
@@ -36,7 +37,7 @@ def fingerprint(lines: list[str]) -> str:
 def functions(generated: Path):
     """(address, instructions) of every function."""
     for path in sorted(Path(generated).glob("*_recomp.*.cpp")):
-        text = path.read_text("utf-8", "replace")
+        text = path.read_text("utf-8", "replace").partition(COPIES)[0]
         starts = list(FUNCTION.finditer(text))
         for index, match in enumerate(starts):
             end = starts[index + 1].start() if index + 1 < len(starts) else len(text)

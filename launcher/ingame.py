@@ -50,11 +50,16 @@ def source(name: str, supports: set[str]) -> str:
 
 
 OLD_CLASS = 'GetRecompiledModule()) {}\n};'
+CHECK = '''  // The launcher's check of a finished program needs no window, sound or controller.
+  rex::AppSysRequirements GetRequirements() const override {
+    return LauncherChecking() ? rex::AppSysRequirements{} : TitleApp::GetRequirements();
+  }
+'''
 NEW_CLASS = '''GetRecompiledModule()) {}
 
  protected:
   // Added by the launcher: its own settings and the menu inside the game.
-  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+''' + CHECK + '''  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
     return LauncherAddSettings(settings);
   }
@@ -65,11 +70,18 @@ NEW_CLASS = '''GetRecompiledModule()) {}
   }
   rex::Result<void> OnInit() override {
     REX_TRY_VOID(TitleApp::OnInit());
-    LauncherAddMenu(GetUI());
+    if (!LauncherChecking()) {
+      LauncherAddMenu(GetUI());
+    }
     return rex::Ok();
   }
 };'''
-LAST_CLASS = NEW_CLASS.replace('''  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+# main.cpp as earlier versions of the launcher left it
+UNCHECKED_CLASS = NEW_CLASS.replace(CHECK, "").replace('''    if (!LauncherChecking()) {
+      LauncherAddMenu(GetUI());
+    }
+''', "    LauncherAddMenu(GetUI());\n")
+LAST_CLASS = UNCHECKED_CLASS.replace('''  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     REX_TRY_VOID(TitleApp::OnTitleLaunch(title));
     LauncherStartCheats(title);
     return rex::Ok();
@@ -81,16 +93,19 @@ class IUISystem;
 rex::Result<void> LauncherAddSettings(rex::SettingsRegistry& settings);
 void LauncherAddMenu(rex::ui::IUISystem& ui);
 void LauncherStartCheats(rex::kernel::TitleRuntime& title);
+bool LauncherChecking();
 
 class '''
-LAST_DECLARATIONS = DECLARATIONS.replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "").removesuffix("class ")
+UNCHECKED_DECLARATIONS = DECLARATIONS.replace("bool LauncherChecking();\n", "")
+LAST_DECLARATIONS = UNCHECKED_DECLARATIONS.replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "").removesuffix("class ")
 
 
 def add_to_main(text: str) -> str:
     """The project's main.cpp with the menu added. Returned unchanged when the class is not the SDK's own."""
-    if "LauncherStartCheats" in text:
+    if "LauncherChecking" in text:
         return text
-    text = text.replace(LAST_CLASS, OLD_CLASS).replace(LAST_DECLARATIONS, "")          # as the version before this one left it
+    for klass, declarations in ((UNCHECKED_CLASS, UNCHECKED_DECLARATIONS.removesuffix("class ")), (LAST_CLASS, LAST_DECLARATIONS)):
+        text = text.replace(klass, OLD_CLASS).replace(declarations, "")
     if text.count(OLD_CLASS) != 1 or text.count("\nclass ") != 1:
         return text
     return text.replace(OLD_CLASS, NEW_CLASS).replace("\nclass ", "\n" + DECLARATIONS, 1)
@@ -106,6 +121,7 @@ SOURCE = r"""// Written by the launcher before each recompile.
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -911,8 +927,82 @@ void ShowPicture(const uint8_t* memory) {
 
 }  // namespace
 
+bool LauncherChecking() {
+  static const char* const place = std::getenv("XENO360_CHECK");
+  return place && *place;
+}
+
+// Lists the places in the code that the game's data or code points at and that look like functions, then ends the program.
+// Runs for the launcher right after a recompile, which compares them with the functions it has. The game does not start.
+[[noreturn]] void LauncherCheck(const uint8_t* memory) {
+  const auto word = [memory](uint32_t at) {
+    return uint32_t{memory[at]} << 24 | uint32_t{memory[at + 1]} << 16 | uint32_t{memory[at + 2]} << 8 | memory[at + 3];
+  };
+  constexpr uint32_t kFrom = static_cast<uint32_t>(REX_IMAGE_BASE), kTo = kFrom + static_cast<uint32_t>(REX_IMAGE_SIZE);
+  constexpr uint32_t kCode = static_cast<uint32_t>(REX_CODE_BASE), kEnd = kCode + static_cast<uint32_t>(REX_CODE_SIZE);
+  std::set<uint32_t> found;
+  // Data also points at the inside of functions, for errors and table jumps. A function starts by saving its return
+  // address before it calls another one, and does not touch the registers of its caller without saving them.
+  const auto starts = [&](uint32_t at) {
+    for (uint32_t i = 0; i < 12 && at + 4 * i < kEnd; ++i) {
+      const uint32_t code = word(at + 4 * i), op = code >> 26, to = code >> 21 & 31, from = code >> 16 & 31;
+      if ((code & 0xFC1FFFFFu) == 0x7C0802A6u) {                                  // mflr
+        return true;
+      }
+      if (code == 0x4E800020u || code == 0x4E800420u || (op == 18 && !(code & 1))) {
+        return i > 0 || op != 18;
+      }
+      const bool store = (op >= 36 && op <= 39) || op == 44 || op == 45 || op == 47 || op == 62;
+      const bool load = (op >= 32 && op <= 35) || (op >= 40 && op <= 43) || op == 46 || op == 58;
+      const bool both = store || load || op == 7 || op == 8 || op == 14 || op == 15 || (op >= 20 && op <= 31);
+      if (op == 0 || op == 1 || code == 0xFFFFFFFFu || (op == 18 && (code & 1)) || (load && from == 1) ||
+          (store && from != 1 && to >= 14) || (both && !store && to >= 14) || ((both || op == 10 || op == 11 || (op >= 48 && op <= 55)) && from >= 14)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  // It also is behind the end of another one, or behind the filling between them.
+  const auto look = [&](uint32_t at) {
+    if (at % 4 || at < kCode + 4 || at >= kEnd || found.contains(at)) {
+      return;
+    }
+    const uint32_t before = word(at - 4);
+    const bool ended = before == 0 || before == 0x4E800020u || before == 0x4E800420u || (before >> 26 == 18 && !(before & 1));
+    if (ended && starts(at)) {
+      found.insert(at);
+    }
+  };
+  for (uint32_t at = kFrom; at + 4 <= kTo; at += 4) {
+    if (at < kCode || at >= kEnd) {
+      look(word(at));
+    }
+  }
+  uint32_t high[32] = {}, set[32] = {};                    // lis, then addi or ori, makes the address of a function
+  for (uint32_t at = kCode; at < kEnd; at += 4) {
+    const uint32_t code = word(at), op = code >> 26, to = code >> 21 & 31, from = code >> 16 & 31, low = code & 0xFFFFu;
+    if (op == 15 && from == 0) {
+      high[to] = low << 16;
+      set[to] = at;
+    } else if (op == 14 && from != 0 && set[from] && at - set[from] <= 64) {
+      look(high[from] + static_cast<uint32_t>(static_cast<int16_t>(low)));
+    } else if (op == 24 && set[to] && at - set[to] <= 64) {
+      look(high[to] | low);
+    }
+  }
+  std::ofstream out(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(std::getenv("XENO360_CHECK")))));
+  for (const uint32_t at : found) {
+    out << std::hex << at << "\n";
+  }
+  out.close();
+  std::_Exit(0);
+}
+
 void LauncherStartCheats(rex::kernel::TitleRuntime& title) {
   uint8_t* const memory = title.GetMembase().GetBase();
+  if (LauncherChecking()) {
+    LauncherCheck(memory);
+  }
   ShowPicture(memory);
   LauncherCheatRead(Settings().cheats.Get());
   LauncherCheatsLaunch(memory);
