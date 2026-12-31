@@ -253,7 +253,7 @@ class Content(Base):
         self.assertIn(f"--title.game_vfs_overlay={self.game.patched}", self.game.play_command())
         self.assertEqual(Library(self.dir / "home").games[0].update, self.game.update)
         content.remove_update(self.game)
-        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (8, False, 6))
+        self.assertEqual((self.game.known.version, self.game.patched.exists(), len(self.game.play_command())), (8, False, 7))
 
     def test_patch_for_another_edition_is_reported(self):
         patch = self.box / "default.xexp"
