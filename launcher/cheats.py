@@ -356,7 +356,7 @@ class Tour {
     if (playing && now - began_ > std::chrono::seconds(4)) {       // the level before it may still run for a moment
       stayed_ += passed;
     }
-    if (stayed_ >= 25.0f) {
+    if (stayed_ >= 10.0f) {
       ++reached_;
       return Next(now);
     }
@@ -418,7 +418,7 @@ float LauncherTourTurn(bool playing) {
   const auto now = std::chrono::steady_clock::now();
   const float passed = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
   last = now;
-  return passed * 20.0f;
+  return passed * 40.0f;
 }
 
 int LauncherCheatCount() {

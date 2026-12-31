@@ -15,7 +15,7 @@ from pathlib import Path
 from .gamefiles import GameFileError, GameSource, identify
 from .known_games import KNOWN, CodEngine, KnownGame, lookup, patch_manifest, patch_source
 from . import VERSION, cheats, community, engine, ingame, mend, missing, pacing, pad, pcinput, repairs, shaders, wide
-from .settings import SettingsFile
+from .settings import KEYS, SettingsFile
 from .toolchain import NO_WINDOW, PLATFORM, SDK_VERSION, WINDOWS, Cancelled, Toolchain
 
 UNRESOLVED = re.compile(r"(0x[0-9A-Fa-f]{8}) from (0x[0-9A-Fa-f]{8}): (bl?) \S+ from \S+ has a target in no function")
@@ -25,6 +25,7 @@ FAILED_BINARY = re.compile(r"Analysis failed for '([^']+)'")
 NINJA = re.compile(r"^\[(\d+)/(\d+)\]")
 PHASE = re.compile(r"^\s*phase\s+(.+)$")
 MAX_REPAIRS = 25
+PRELOAD = 1                                # goes up when the way a program preloads its shaders changes
 LOG = "recompile.log"                      # in the game's folder
 PATH_LIMIT = 247                           # Windows build tools stop at 260, and the compiler adds 13 for a temporary file
 NO_MEMORY = ("out of memory", "killed", "bad_alloc", "paging file is too small", "insufficient memory", "not enough memory")
@@ -109,6 +110,7 @@ class Game:
     built_update: str = ""                             # id of the update that was recompiled
     built_switches: dict[str, str] = field(default_factory=dict)       # cheats and patches in the program: id -> kind
     built_cheats: str = ""                             # cheats.signature of that program
+    built_preload: int = 0                             # PRELOAD when that program was made
     left_out: dict[str, str] = field(default_factory=dict)             # community patches that do not fit, and why
     rating: str = ""                                   # how well it runs, one of compat.RATINGS
     played: float = 0.0                                # seconds
@@ -431,13 +433,28 @@ class Game:
             command += [f"--title.game_vfs_overlay={self.patched}", f"--title.update_root={self.update_folder}"]
         return command
 
-    # The game can visit its levels by itself, so that it saves their shaders. It has no part in the player's saves.
+    # The program can run by itself behind everything else, so that it saves the shaders of what it meets. In games with a list
+    # of levels it visits those, and in all others it presses buttons. It has no part in the player's saves.
+    @property
+    def can_preload(self) -> bool:
+        return self.ready and self.built_preload == PRELOAD and not (cheats.stops(self) and self.needs_cheats)
+
     @property
     def tour_note(self) -> Path:
         return self.folder / "preload.txt"
 
     def tour_command(self) -> list[str]:
-        return [*self.play_command("preload"), "--apu.gain=0"]
+        command = [*self.play_command("preload"), "--apu.gain=0", "--ui.fullscreen=false", "--ui.window_width=640", "--ui.window_height=360",
+                   "--launcher.frame_cap=60", "--kernel.headless=true"]
+        if not cheats.stops(self):
+            keys = {name: key for key, name, _ in ingame.AUTOPILOT}
+            command = [c for c in command if not c.startswith("--hid.mnk_mode=")] + ["--hid.mnk_mode=true", "--hid.mnk_mouse=false"]
+            command += [f"--hid.{name}={keys.get(name, '')}" for name, *_ in KEYS]
+        return command
+
+    def tour_env(self) -> dict[str, str]:
+        return {**self.play_env(), "XENO360_PRELOAD": str(self.tour_note),
+                "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0001/0x0001"}          # what the player does with a controller is for something else
 
     def tour_state(self) -> tuple[int, int, int, str] | None:
         """(number of the level, how many there are, how many were reached, name, "start", "done" or "failed")"""
@@ -797,7 +814,7 @@ class Builder:
             raise BuildError("The compile finished but made no program. The log has the details.")
         game.built, game.built_with, game.built_fixes = time.time(), SDK_VERSION, game.known.version
         game.learned, game.built_update = False, game.update.get("id", "")
-        game.built_cheats = cheats.signature(game)
+        game.built_cheats, game.built_preload = cheats.signature(game), PRELOAD
         game.built_switches = {s.id: s.kind for s in game._switches(game.sites)}
         game.save()
         self.on_log(f"Done in {time.time() - started:.0f} seconds: {game.program}")

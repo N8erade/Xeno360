@@ -451,7 +451,7 @@ int main(int, char** v) {                      // argument: seconds a level take
         def run(load):
             result = subprocess.run([str(self.dir / "tour"), str(load)], env={**os.environ, "XENO360_PRELOAD": str(note)}, capture_output=True, text=True)
             return result.stdout.splitlines(), note.read_text("utf-8").splitlines()
-        self.assertEqual(run(10), (["15 map one", "50 map two", "85 map three"], ["4", "3", "3", "done"]))
+        self.assertEqual(run(10), (["15 map one", "35 map two", "54 map three"], ["4", "3", "3", "done"]))
         self.assertEqual(run(500)[1][2:], ["0", "failed"])
         self.assertEqual(run(0)[0], ["15 map one", "125 map two"])
         result = subprocess.run([str(self.dir / "tour"), "10"], env={k: v for k, v in os.environ.items() if k != "XENO360_PRELOAD"}, capture_output=True)
@@ -467,12 +467,51 @@ int main(int, char** v) {                      // argument: seconds a level take
         self.assertIn(f"--app.user_root={game.folder / 'saves'}", game.play_command())
         self.assertNotIn(f"--app.user_root={game.folder / 'saves'}", game.tour_command())
         self.assertIn("--log.categories.gpu=critical", game.play_command())
+        self.assertNotIn("--hid.mnk_mode=true", game.tour_command())           # it has a list of levels, so nothing presses its buttons
         (game.folder / "preload").mkdir()
         game.tour_note.write_text("2\n22\n1\nTraining 2\n")
         self.assertEqual(game.tour_state(), (2, 22, 1, "Training 2"))
         game.end_tour()
         self.assertIsNone(game.tour_state())
         self.assertFalse((game.folder / "preload").exists())
+
+    def test_a_game_without_a_list_of_levels_gets_its_buttons_pressed(self):
+        iso = self.dir / "Other.iso"
+        iso.write_bytes(maker.gdfx([("default.xex", maker.xex(0x41560817))]))
+        game = Library(self.dir / "home").add(iso)
+        self.assertEqual(cheats.stops(game), ())
+        command = game.tour_command()
+        for wanted in ("--hid.mnk_mode=true", "--hid.keybind_a=A", "--hid.keybind_start=S", "--hid.keybind_back=", "--ui.fullscreen=false",
+                       f"--app.user_root={game.folder / 'preload'}"):
+            self.assertIn(wanted, command)
+        self.assertEqual(len([c for c in command if c.startswith("--hid.mnk_mode")]), 1)
+        self.assertNotIn("XENO360_PRELOAD", game.play_env())
+        self.assertEqual(game.tour_env()["XENO360_PRELOAD"], str(game.tour_note))
+        code = ingame.source("Other", set())
+        self.assertNotRegex(code, r"@[A-Z]+@")
+        self.assertIn("press('S');", code)
+        names = [name for name, *_ in ingame.KEYS]
+        self.assertTrue(all(name in names for _, name, _ in ingame.AUTOPILOT))
+
+    def test_when_a_preload_has_done_enough(self):
+        from launcher.app import Preload
+        run = Preload(100, False)
+        start = run.began
+        self.assertFalse(run.over(0, None, start + 200))
+        self.assertFalse(run.over(50, None, start + 240))
+        self.assertFalse(run.over(50, None, start + 380))
+        self.assertTrue(run.over(50, None, start + 400))       # nothing new for two and a half minutes
+        run = Preload(0, False)
+        self.assertFalse(any(run.over(i, None, run.began + i) for i in range(600)))
+        self.assertTrue(run.over(601, None, run.began + 601))
+        run = Preload(0, True)
+        self.assertFalse(run.over(5, (3, 22, 2, "Three"), run.began + 900))
+        self.assertTrue(run.over(5, (23, 22, 22, "done"), run.began + 901))
+
+    def test_the_launcher_remembers_each_choice(self):
+        update.choose(self.dir / "Data", auto_preload=True)
+        update.set_automatic(self.dir / "Data", False)
+        self.assertEqual(update.choices(self.dir / "Data"), {"auto_preload": True, "auto_update": False})
 
 
 class Pacing(Base):
@@ -1409,11 +1448,12 @@ class FullRecompile(Base):
     def test_menu_of_an_older_launcher_is_replaced(self):
         new = ingame.add_to_main("#include <x>\n\nclass App : TitleApp {\n  App() : TitleApp(\"a\", " + ingame.OLD_CLASS)
         self.assertIn("LauncherChecking", new)
-        unchecked = new.replace(ingame.NEW_CLASS, ingame.UNCHECKED_CLASS).replace("bool LauncherChecking();\n", "")
+        checked = new.replace(ingame.NEW_CLASS, ingame.CHECKED_CLASS).replace("bool LauncherPreloading();\n", "")
+        unchecked = checked.replace(ingame.CHECKED_CLASS, ingame.UNCHECKED_CLASS).replace("bool LauncherChecking();\n", "")
         old = unchecked.replace(ingame.UNCHECKED_CLASS, ingame.LAST_CLASS).replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "")
         self.assertNotIn("LauncherChecking", unchecked)
         self.assertNotIn("LauncherStartCheats", old)
-        for before in (unchecked, old):
+        for before in (checked, unchecked, old):
             self.assertIn("LauncherAddMenu", before)
             self.assertEqual(ingame.add_to_main(before), new)
 

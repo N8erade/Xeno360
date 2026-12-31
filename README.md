@@ -134,9 +134,15 @@ hitch or make an object appear late. Each one is saved and prepared at the next 
 on. The start takes a few seconds longer as the number grows. They are kept in `shader-cache` in the data folder, and
 stay there when you remove a game, add it again or recompile it. **Show every setting** has them under Detail, with their number.
 
-**Shader preload.** World at War and Syndicate can collect shaders before you play. On the Settings tab, press **Preload**
-under Shader preload: the game opens, visits each level by itself for half a minute, and closes. It uses an empty saves folder
-of its own, so your progress is not touched. It sees the start of each level, not all of it, so some shaders still come later.
+**Shader preload.** On the Settings tab, press **Preload** under Shader preload to collect shaders before you play. The
+game runs in the background without a window or sound, and you can use the PC meanwhile. Pressing Play ends it. It uses an
+empty saves folder of its own, so your progress is not touched. World at War and Syndicate go through all their levels,
+and see the start of each. Any other game has its buttons pressed for 4 to 10 minutes, which gets through logos and menus
+and often into the first level. Shaders of later places are still collected when you get there. With "Preload every game
+by itself after a recompile" switched on, this happens for each game you add.
+
+Why the game has to run: a disc holds only part of what the graphics card needs. The game finishes its vertex shaders
+while it runs, and decides then which shaders belong together and how they are drawn. None of that can be read from the disc.
 
 If it still stutters: lower the render resolution one step, and keep the disc image on an SSD outside OneDrive or another
 folder that is being synchronized. After moving it, use More > Game files have moved.

@@ -157,6 +157,7 @@ SYSTEM_SOURCE = """// Written by the launcher before each recompile.
 #define NOMINMAX
 #include <windows.h>
 
+#include <cstdlib>
 #include <cwchar>
 #include <utility>
 
@@ -208,9 +209,23 @@ void LauncherWindowPicture(void* window, const unsigned char* picture, unsigned 
 #endif
 }
 
+// While it preloads shaders the program has a window that nobody sees.
+void LauncherHideWindow(void* window) {
+#ifdef _WIN32
+  if (window) {
+    ShowWindow(static_cast<HWND>(window), SW_HIDE);
+  }
+#else
+  (void)window;
+#endif
+}
+
 // Lets the game run before background programs, and the shader compilers after the game.
 void LauncherTuneProcess() {
 #ifdef _WIN32
+  if (std::getenv("XENO360_PRELOAD")) {
+    return;                                    // the launcher started it behind everything else
+  }
   SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
   const HANDLE threads = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
   if (threads == INVALID_HANDLE_VALUE) {

@@ -216,7 +216,7 @@ class Window(QMainWindow):
         self.setup_shown = False
         self.adding = False
         self.running: dict[str, subprocess.Popen] = {}
-        self.touring: dict[str, int] = {}          # games that preload, and how many shaders they had
+        self.touring: dict[str, Preload] = {}      # games that preload their shaders. They are in `running` as well
         self.fetching = False                  # community patches
         self.looking: set[str] = set()         # games whose files are searched for a picture
         self.reading = False                   # compatibility lists
@@ -468,6 +468,8 @@ class Window(QMainWindow):
         box.setContentsMargins(0, 12, 14, 14)
         box.setSpacing(0)
         box.addWidget(self._preset_row())
+        box.addSpacing(10)
+        box.addWidget(self._shader_row())
         self.headings = {}
         for name in SETTING_PAGES:
             title = label(name, "heading")
@@ -475,12 +477,10 @@ class Window(QMainWindow):
             self.headings[name] = title
             box.addWidget(title)
             self._option_rows(box, name)
-            if name == "Detail":
-                self.shader_row = self._shader_row()
-                box.addWidget(self.shader_row)
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 18, 0, 0)
         self.all_button = button("Show every setting", self.toggle_all)
+        foot.setSpacing(10)
         foot.addWidget(self.all_button)
         foot.addWidget(button("Reset all settings", self.reset_settings))
         foot.addStretch(1)
@@ -503,7 +503,6 @@ class Window(QMainWindow):
             shown = there and (self.all_settings or option.id in ESSENTIAL or option.page == "Controls")
             line.setVisible(shown)
             used |= {option.page} if shown else set()
-        self.shader_row.setVisible(self.all_settings or bool(self.game and cheats.stops(self.game)))
         for pc, holder in self.key_lists.items():
             holder.setVisible(pc == ("pc" in self.game.supports))
         for name, (words, use) in self.key_words.items():
@@ -606,9 +605,10 @@ class Window(QMainWindow):
 
     def _shader_row(self):
         holder = QFrame()
-        holder.setObjectName("row")
+        holder.setObjectName("panel")
         line = QHBoxLayout(holder)
-        line.setContentsMargins(0, 13, 0, 13)
+        line.setContentsMargins(18, 14, 18, 14)
+        line.setSpacing(12)
         text = QVBoxLayout()
         text.setSpacing(3)
         text.addWidget(label("Shader preload"))
@@ -616,12 +616,17 @@ class Window(QMainWindow):
         text.addWidget(self.shader_label)
         line.addLayout(text, 1)
         self.preload_button = button("Preload", self.preload, "small_primary")
-        self.preload_button.setAccessibleName("Preload the shaders of all levels")
+        self.preload_button.setAccessibleName("Preload the shaders of this game")
         line.addWidget(self.preload_button)
         self.clear_shaders = QPushButton("Clear")
         self.clear_shaders.setAccessibleName("Clear saved shaders")
         self.clear_shaders.clicked.connect(self.forget_shaders)
         line.addWidget(self.clear_shaders)
+        self.auto_preload = QCheckBox("Preload every game by itself after a recompile")
+        self.auto_preload.setChecked(bool(update.choices(self.library.home).get("auto_preload")))
+        self.auto_preload.toggled.connect(lambda on: update.choose(self.library.home, auto_preload=on))
+        text.addSpacing(5)
+        text.addWidget(self.auto_preload)
         return holder
 
     def _recompile_tab(self):
@@ -785,6 +790,8 @@ class Window(QMainWindow):
         """What a card says about a game, in which color, and its next step."""
         if self.building == game.id:
             return "Recompiling", AMBER, "Show"
+        if game.id in self.touring:
+            return "Preloading shaders", AMBER, "Show"
         if game.id in self.running:
             return "Playing", GREEN, "Show"
         if game.ready:
@@ -864,8 +871,9 @@ class Window(QMainWindow):
         self.info_label.setText("  ·  ".join(facts) + (f"\n{game.known.note}" if game.known.note else ""))
         busy = self.building == game.id
         playing = game.id in self.running
-        self.main_button.setText("Cancel" if busy else "Playing" if playing else "Play" if game.ready else "Recompile")
-        self.main_button.setEnabled(not playing and not self.adding and (busy or game.ready or not self.building))
+        shown = playing and game.id not in self.touring              # Play ends a preload
+        self.main_button.setText("Cancel" if busy else "Playing" if shown else "Play" if game.ready else "Recompile")
+        self.main_button.setEnabled(not shown and not self.adding and (busy or game.ready or not self.building))
         self.rebuild_action.setEnabled(not self.building and not playing and not self.adding)
         self.move_action.setEnabled(not busy and not playing and not self.adding)
         self.remove_action.setEnabled(not busy and not playing and not self.adding)
@@ -1075,90 +1083,105 @@ class Window(QMainWindow):
         self.show_shaders()
 
     def show_shaders(self):
-        number = shaders.count(self.game)
+        game, number = self.game, shaders.count(self.game)
         self.shader_label.setText(
             (f"{number} shaders are saved, and all of them are prepared before the game starts. " if number else "None are saved yet. ")
-            + ("Preload lets the game visit every level by itself to collect more. " if cheats.stops(self.game) else
-               "The game saves each one the first time it needs it, so a place you have seen before does not stutter. ")
-            + "Clear them only if the picture is broken after a driver update.")
-        playing = self.game.id in self.running
+            + "Preload collects more in the background. No window opens, and you can use the PC meanwhile. "
+            + ("It goes through the levels of this game." if cheats.stops(game) else "In this game it gets as far as pressing buttons takes it.")
+            + " Clear them only if the picture is broken after a driver update.")
+        busy, playing = game.id in self.touring, game.id in self.running
         self.clear_shaders.setEnabled(bool(number) and not playing)
-        self.preload_button.setVisible(bool(cheats.stops(self.game)))
-        self.preload_button.setText("Stop" if self.game.id in self.touring else "Preload")
-        self.preload_button.setEnabled(self.game.id in self.touring or bool(self.game.built) and not playing and self.building != self.game.id)
+        self.preload_button.setText("Stop" if busy else "Preload")
+        self.preload_button.setEnabled(busy or bool(game.built) and not playing and self.building != game.id)
 
     # -- preloading shaders ------------------------------------------------------------
-    def preload(self):
-        """Lets the game visit all its levels by itself. It saves the shaders it meets there."""
-        game = self.game
+    def preload(self, game=None):
+        """Runs the game out of sight, where it saves the shaders it meets."""
+        asked, game = game is None, game or self.game
         if game.id in self.touring:
-            self.running[game.id].terminate()
+            self.stop_preload(game)
             return
-        if game.needs_cheats or game.outdated:
-            self.say(game.id, "Recompile this game once more, then preload its shaders. This version of Xeno360 adds what that needs.", True)
+        if game.id in self.running:
             return
-        number = len(cheats.stops(game))
-        if not self.sure("Preload shaders", f"{game.name} now opens and visits {number} levels by itself. That takes about {number * 2 // 3} "
-                         "minutes, without sound.\n\nYour saves are not touched. You can stop at any time, and what it has collected so far is kept.",
-                         "Start"):
+        if not game.can_preload:
+            if asked:
+                self.say(game.id, "Recompile this game once more, then preload its shaders. This version of Xeno360 adds what that needs.", True)
             return
         if not game.find_files():
             self.say(game.id, f"The game files are no longer at {game.source.root}. Reconnect the drive, or use More > Game files have moved.", True)
             return
-        if not self.free_program(game):
+        if game.locked and not (asked and self.free_program(game)):
             return
+        shaders.adopt(game)
+        (self.settings if self.game is game else game.settings).save()             # writes the values this game needs
         game.end_tour()                        # what is left of an earlier one
+        hidden = {}
+        if WINDOWS:
+            start = subprocess.STARTUPINFO()
+            start.dwFlags |= subprocess.STARTF_USESHOWWINDOW                # and wShowWindow stays 0, which hides the window
+            hidden = {"startupinfo": start, "creationflags": NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS}
         try:
-            process = subprocess.Popen(game.tour_command(), cwd=game.folder, env={**game.play_env(), "XENO360_PRELOAD": str(game.tour_note)},
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            process = subprocess.Popen(game.tour_command(), cwd=game.folder, env=game.tour_env(),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **hidden)
         except OSError as error:
             self.say(game.id, f"The game could not start: {error}", True)
             return
         self.running[game.id] = process
-        self.touring[game.id] = shaders.count(game)
+        run = self.touring[game.id] = Preload(shaders.count(game), bool(cheats.stops(game)))
         started = time.monotonic()
 
         def wait():
             code = process.wait()
             self.events.exited.emit(game.id, code, time.monotonic() - started)
         threading.Thread(target=wait, daemon=True).start()
-        self.watch_tour(game)
-        self.refresh_game()
-        self.load_content()
-        self.load_saves()
-        self.load_cheats()
-        self.show_shaders()
+        self.watch_preload(game, run)
+        self.refresh_all()
 
-    def watch_tour(self, game):
-        if game.id not in self.touring:
-            return
-        if state := game.tour_state():
-            at, stops, _, name = state
-            if name in ("done", "failed"):
-                process = self.running[game.id]
-                QTimer.singleShot(1500, process.terminate)     # the last shaders are written by then
-                return
-            self.say(game.id, "Preloading shaders. The game is starting." if name == "start" else
-                     f"Preloading shaders: level {at} of {stops}, {name}. You can leave it alone.")
-        QTimer.singleShot(1000, lambda: self.watch_tour(game))
+    def stop_preload(self, game, then_play=False):
+        run = self.touring[game.id]
+        run.stopped, run.then_play = True, run.then_play or then_play
+        self.running[game.id].terminate()
 
-    def tour_ended(self, game, code, seconds):
-        before, state = self.touring.pop(game.id), game.tour_state()
-        game.end_tour()
-        added = max(shaders.count(game) - before, 0)
-        found = f"{added} new shader{'' if added == 1 else 's'} saved." if added else "It found no new shaders."
-        if not state or state[3] == "failed" or state[3] == "start":
-            self.say(game.id, f"The game did not get to its levels, so nothing was preloaded. {game.crash_reason()}".strip(), True)
-        elif state[3] == "done":
-            self.say(game.id, f"Preloaded {state[2]} of {state[1]} levels. {found}")
-        else:
-            self.say(game.id, f"Preloading stopped at level {state[0]} of {state[1]}. {found}")
-        if self.game is game:
+    def refresh_all(self):
+        """Everything that depends on whether the game runs."""
+        if self.game:
+            self.refresh_game()
             self.load_content()
             self.load_saves()
             self.load_cheats()
             self.show_shaders()
         self.refresh_cards()
+
+    def watch_preload(self, game, run):
+        if self.touring.get(game.id) is not run or run.stopped:
+            return
+        found, state = max(shaders.count(game) - run.before, 0), game.tour_state()
+        if run.over(found, state, time.monotonic()):
+            run.done = True
+            QTimer.singleShot(1500, lambda: self.touring.get(game.id) is run and self.stop_preload(game))     # the last shaders are written by then
+            return
+        where = f"Level {state[0]} of {state[1]}, {state[3]}. " if state and state[0] else ""
+        self.say(game.id, f"Preloading shaders in the background. {where}{found} new so far. You can use the PC, or press Play at any time.")
+        QTimer.singleShot(1000, lambda: self.watch_preload(game, run))
+
+    def preload_ended(self, game, code):
+        run, state = self.touring.pop(game.id), game.tour_state()
+        game.end_tour()
+        added = max(shaders.count(game) - run.before, 0)
+        found = f"{added} new shader{'' if added == 1 else 's'} saved." if added else "It found no new shaders."
+        levels = f" It reached {state[2]} of {state[1]} levels." if run.levels and state else ""
+        if run.done and run.levels and state and state[3] == "failed":
+            self.say(game.id, f"The game started, but it did not go to its levels. {found}", True)
+        elif run.done or run.stopped:
+            self.say(game.id, f"Preloading {'finished' if run.done else 'stopped'}. {found}{levels}")
+        else:                                  # the game ended by itself
+            reason = (game.learn_from_crash() if code else "") or (game.crash_reason() if code else "")
+            self.say(game.id, f"The game closed while it preloaded. {found}{levels} {reason}".strip(), bool(code) and not added)
+        if self.game is game:
+            self.load_settings()
+        self.refresh_all()
+        if run.then_play and self.game is game:
+            self.play()
 
     def forget_shaders(self):
         try:
@@ -1672,10 +1695,16 @@ class Window(QMainWindow):
             self.load_settings()               # a recompile can find that the mouse can aim directly
             self.load_cheats()
             self.load_content()
+        if result == "ok" and self.auto_preload.isChecked() and (game := self.find(game_id)):
+            self.preload(game)
 
     # -- playing ----------------------------------------------------------------------
     def play(self):
         game = self.game
+        if game.id in self.touring:
+            self.say(game.id, "Stopping the preload, then the game starts.")
+            self.stop_preload(game, then_play=True)
+            return
         if not game.find_files():
             self.say(game.id, f"The game files are no longer at {game.source.root}. Reconnect the drive, or use More > Game files have moved.", True)
             return
@@ -1712,8 +1741,7 @@ class Window(QMainWindow):
         if not game:
             return
         if game_id in self.touring:
-            self.tour_ended(game, code, seconds)
-            self.refresh_game()
+            self.preload_ended(game, code)
             return
         game.played += seconds
         self.keep_saves(game)
@@ -2026,9 +2054,29 @@ class Window(QMainWindow):
                 return
             if self.builder:
                 self.builder.cancel()
+        for game_id in self.touring:           # nobody could see or end them any more
+            self.running[game_id].terminate()
         self.cancel_install.set()
         self.closing.set()
         event.accept()
+
+
+class Preload:
+    """A game that runs out of sight to collect its shaders, and when it has done enough."""
+    LONGEST, QUIET, LEAST = 600.0, 150.0, 240.0          # seconds, for games that only have their buttons pressed
+
+    def __init__(self, before: int, levels: bool):
+        self.before, self.levels = before, levels        # the shaders that were there. Whether the game goes through its levels
+        self.began = self.moved = time.monotonic()
+        self.last = None
+        self.done = self.stopped = self.then_play = False
+
+    def over(self, found: int, state, now: float) -> bool:
+        if (found, state) != self.last:
+            self.last, self.moved = (found, state), now
+        if self.levels:                                  # the program says when it is done. A level may take 110 seconds to load
+            return bool(state) and state[3] in ("done", "failed") or now - self.moved > 300
+        return now - self.began > self.LONGEST or now - self.began > self.LEAST and now - self.moved > self.QUIET
 
 
 def time_text(seconds: float) -> str:

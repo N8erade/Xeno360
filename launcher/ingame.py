@@ -47,7 +47,15 @@ def source(name: str, supports: set[str], uses: dict[str, str] | None = None) ->
     for mark, value in (("PAGES", _list(PAGES)), ("OPTIONS", "\n".join(rows)), ("PRESETS", "\n".join(presets)),
                         ("KEYS", "\n".join(keys)), ("NAME", _quote(name)), ("WHEEL", "true" if "pc" in supports else "false"), ("PC_KEYS", pcinput.declarations()), ("PC_GETTERS", pcinput.getters())):
         text = text.replace(f"@{mark}@", value)
+    for key, _, mark in AUTOPILOT:
+        text = text.replace(f"@{mark}@", f"'{key}'")
     return text
+
+
+# What presses the buttons while a game preloads its shaders: (key, setting that maps it to a button, name in the code above).
+AUTOPILOT = (("A", "keybind_a", "A"), ("S", "keybind_start", "START"), ("D", "keybind_dpad_down", "DOWN"), ("R", "keybind_dpad_right", "RIGHT"),
+             ("W", "keybind_lstick_up", "WALK"), ("L", "keybind_rstick_right", "LOOK"), ("F", "keybind_right_trigger", "FIRE"),
+             ("X", "keybind_x", "USE"))
 
 
 OLD_CLASS = 'GetRecompiledModule()) {}\n};'
@@ -56,11 +64,25 @@ CHECK = '''  // The launcher's check of a finished program needs no window, soun
     return LauncherChecking() ? rex::AppSysRequirements{} : TitleApp::GetRequirements();
   }
 '''
+QUIET = '''  // While it preloads shaders nobody looks at the program, so it does not ask anything when it ends.
+  rex::platform::CrashReporterOptions GetCrashOptions() override {
+    auto options = TitleApp::GetCrashOptions();
+    options.show_dialog = options.show_dialog && !LauncherPreloading();
+    return options;
+  }
+  void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    if (LauncherPreloading()) {
+      rex::app::RequestShutdown(0);
+    } else {
+      TitleApp::OnTitleExit(reason);
+    }
+  }
+'''
 NEW_CLASS = '''GetRecompiledModule()) {}
 
  protected:
   // Added by the launcher: its own settings and the menu inside the game.
-''' + CHECK + '''  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+''' + CHECK + QUIET + '''  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
     return LauncherAddSettings(settings);
   }
@@ -78,7 +100,8 @@ NEW_CLASS = '''GetRecompiledModule()) {}
   }
 };'''
 # main.cpp as earlier versions of the launcher left it
-UNCHECKED_CLASS = NEW_CLASS.replace(CHECK, "").replace('''    if (!LauncherChecking()) {
+CHECKED_CLASS = NEW_CLASS.replace(QUIET, "")
+UNCHECKED_CLASS = CHECKED_CLASS.replace(CHECK, "").replace('''    if (!LauncherChecking()) {
       LauncherAddMenu(GetUI());
     }
 ''', "    LauncherAddMenu(GetUI());\n")
@@ -95,20 +118,24 @@ rex::Result<void> LauncherAddSettings(rex::SettingsRegistry& settings);
 void LauncherAddMenu(rex::ui::IUISystem& ui);
 void LauncherStartCheats(rex::kernel::TitleRuntime& title);
 bool LauncherChecking();
+bool LauncherPreloading();
 
 class '''
-UNCHECKED_DECLARATIONS = DECLARATIONS.replace("bool LauncherChecking();\n", "")
+CHECKED_DECLARATIONS = DECLARATIONS.replace("bool LauncherPreloading();\n", "")
+UNCHECKED_DECLARATIONS = CHECKED_DECLARATIONS.replace("bool LauncherChecking();\n", "")
 LAST_DECLARATIONS = UNCHECKED_DECLARATIONS.replace("void LauncherStartCheats(rex::kernel::TitleRuntime& title);\n", "").removesuffix("class ")
 
 
 def add_to_main(text: str) -> str:
     """The project's main.cpp with the menu added. Returned unchanged when the class is not the SDK's own."""
-    if "LauncherChecking" in text:
+    if "LauncherPreloading" in text:
         return text
-    for klass, declarations in ((UNCHECKED_CLASS, UNCHECKED_DECLARATIONS.removesuffix("class ")), (LAST_CLASS, LAST_DECLARATIONS)):
+    before = text
+    for klass, declarations in ((CHECKED_CLASS, CHECKED_DECLARATIONS.removesuffix("class ")),
+                                (UNCHECKED_CLASS, UNCHECKED_DECLARATIONS.removesuffix("class ")), (LAST_CLASS, LAST_DECLARATIONS)):
         text = text.replace(klass, OLD_CLASS).replace(declarations, "")
     if text.count(OLD_CLASS) != 1 or text.count("\nclass ") != 1:
-        return text
+        return before
     return text.replace(OLD_CLASS, NEW_CLASS).replace("\nclass ", "\n" + DECLARATIONS, 1)
 
 
@@ -125,11 +152,14 @@ SOURCE = r"""// Written by the launcher before each recompile.
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
 #include <rex/app/app.h>
+#include <rex/hid/input_system.h>
+#include <rex/input_keys.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
@@ -144,6 +174,7 @@ SOURCE = r"""// Written by the launcher before each recompile.
 void LauncherPadTest();                        // in launcher_pad.cpp
 std::string LauncherPadState();
 void LauncherWindowPicture(void* window, const unsigned char* picture, unsigned size);         // in launcher_system.cpp
+void LauncherHideWindow(void* window);
 
 namespace {
 
@@ -928,6 +959,71 @@ void ShowPicture(const uint8_t* memory) {
 
 }  // namespace
 
+bool LauncherPreloading() {
+  static const char* const place = std::getenv("XENO360_PRELOAD");
+  return place && *place;
+}
+
+namespace {
+
+// Plays the start of a game that nobody has made a list of levels for. It presses what gets through logos, menus and
+// questions, and then walks and looks around. The launcher maps these keys to the buttons for as long as it preloads.
+void PressButtons(rex::ui::IUISystem& ui) {
+  using namespace std::chrono_literals;
+  const auto key = [&ui](char which, bool down) {
+    ui.PostTask([which, down] {
+      if (rex::hid::IInputSystem* const input = REX_INPUT()) {
+        rex::InputEvent event;
+        event.type = rex::InputEvent::Type::kFocusGained;              // the hidden window never has it, and keys would not count
+        input->OnInputEvent(event);
+        event = {};
+        event.type = down ? rex::InputEvent::Type::kKeyDown : rex::InputEvent::Type::kKeyUp;
+        event.key = static_cast<rex::VirtualKey>(which);
+        input->OnInputEvent(event);
+      }
+    });
+  };
+  const auto press = [&key](char which, std::chrono::milliseconds held = 130ms, std::chrono::milliseconds after = 1300ms) {
+    key(which, true);
+    std::this_thread::sleep_for(held);
+    key(which, false);
+    std::this_thread::sleep_for(after);
+  };
+  std::this_thread::sleep_for(6s);
+  for (int i = 0; i < 28; ++i) {               // Start skips logos and leaves the title screen. A always comes after it, which continues a paused game
+    press(@START@);
+    press(@A@);
+  }
+  for (int round = 0;; ++round) {
+    press(@A@);
+    press(@A@);
+    press(round % 2 ? @RIGHT@ : @DOWN@, 130ms, 400ms);                // a question where the first answer is no
+    press(@A@);
+    press(@LOOK@, 1500ms, 100ms);
+    press(@WALK@, 3000ms, 100ms);
+    press(@FIRE@, 400ms, 300ms);
+    press(@LOOK@, 1500ms, 100ms);
+    press(@WALK@, 3000ms, 100ms);
+    press(@USE@, 600ms, 300ms);
+  }
+}
+
+void Preload(rex::ui::IUISystem& ui) {
+  if (const auto window = ui.GetNativeWindow()) {
+    LauncherHideWindow(window->window);
+  }
+  // The launcher ends the program. This is for when the launcher itself is gone.
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::minutes(LauncherTourRuns() ? 45 : 15));
+    std::_Exit(0);
+  }).detach();
+  if (!LauncherTourRuns()) {
+    std::thread([&ui] { PressButtons(ui); }).detach();
+  }
+}
+
+}  // namespace
+
 bool LauncherChecking() {
   static const char* const place = std::getenv("XENO360_CHECK");
   return place && *place;
@@ -1012,6 +1108,10 @@ void LauncherStartCheats(rex::kernel::TitleRuntime& title) {
 void LauncherAddMenu(rex::ui::IUISystem& ui) {
   if (const auto displays = ui.GetDisplays(); !displays.empty() && displays.front().refresh_rate > 1.0f) {
     screen_rate = displays.front().refresh_rate;
+  }
+  if (LauncherPreloading()) {
+    Preload(ui);
+    return;
   }
   if (!ui.HasWindow() || !ui.AddOverlays(kOverlays)) {
     return;

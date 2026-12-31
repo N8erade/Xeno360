@@ -136,13 +136,23 @@ def replace(file: Path, target: Path):
         pass
 
 
-def automatic(home: Path) -> bool:
+def choices(home: Path) -> dict:
+    """What the player chose for the launcher itself."""
     try:
-        return json.loads((home / "launcher.json").read_text("utf-8")).get("auto_update") is not False
-    except (OSError, ValueError, AttributeError):
-        return True
+        found = json.loads((home / "launcher.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def choose(home: Path, **new):
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "launcher.json").write_text(json.dumps({**choices(home), **new}) + "\n", "utf-8")
+
+
+def automatic(home: Path) -> bool:
+    return choices(home).get("auto_update") is not False
 
 
 def set_automatic(home: Path, on: bool):
-    home.mkdir(parents=True, exist_ok=True)
-    (home / "launcher.json").write_text(json.dumps({"auto_update": on}) + "\n", "utf-8")
+    choose(home, auto_update=on)

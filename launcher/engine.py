@@ -224,6 +224,7 @@ AIM_SOURCE = """
 
 REX_EXTERN(__imp__sub_@ADDRESS@);
 bool LauncherInvertsMouse();                   // in launcher_menu.cpp
+bool LauncherPreloading();
 
 // The game works out the view from the controller, then the motion of the mouse is added to its pitch and yaw.
 static void LauncherAddMouse(u8* base, u32 output, u32 state) {
@@ -233,7 +234,7 @@ static void LauncherAddMouse(u8* base, u32 output, u32 state) {
   static bool held = false;
 
   rex::hid::IInputSystem* device = REX_INPUT();
-  if (!device) {
+  if (!device || LauncherPreloading()) {
     return;
   }
   auto& settings = device->GetSettings();
