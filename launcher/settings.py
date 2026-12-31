@@ -134,9 +134,9 @@ OPTIONS: tuple[Option, ...] = (
                ("Automatic", "any"), ("Direct3D 12", "d3d12"), ("Vulkan", "vulkan")), default="any"),
 
     Option("memory", "Detail", "Game memory limit",
-           "The console limit is the most accurate. Remove it if a game closes by itself during startup.",
+           "No limit works best. With the console's limit, many games close or freeze during startup.",
            ("runtime.title_memory_mb",), choices=(
-               ("Console (480 MB)", 480), ("Dev kit (512 MB)", 512), ("No limit", 0)), default=480),
+               ("No limit", 0), ("Console (480 MB)", 480), ("Dev kit (512 MB)", 512)), default=0),
 
     # Sound
     Option("volume", "Sound", "Volume", "", ("apu.gain",), kind="slider", default=1.0,

@@ -1473,7 +1473,7 @@ class Window(QMainWindow):
         game.save()
         reason = game.learn_from_crash() if code else ""
         mending = game.learned and bool(reason) and self.game is game and not self.building and self.tools_ready
-        reason = reason or (game.crash_reason() if code or seconds < 60 else "")
+        reason = reason or (game.crash_reason() if code or seconds < 180 else "")
         if self.game is game:
             self.load_content()
             self.load_settings()               # the in-game menus and the lines above can change them

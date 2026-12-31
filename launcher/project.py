@@ -158,7 +158,9 @@ class Game:
 
     @property
     def settings(self) -> SettingsFile:
-        return SettingsFile(self.folder / "settings.toml", {"mouse_mode": not self.native_mouse, **self.known.settings})
+        return SettingsFile(self.folder / "settings.toml", {
+            # The runtime's own limit counts more than the console did, and games that use all of its memory then fail.
+            "memory": 0, "mouse_mode": not self.native_mouse, **self.known.settings})
 
     @property
     def known(self) -> KnownGame:
@@ -231,6 +233,13 @@ class Game:
                 return
             source = self.source
             source.digest, source.media_id, source.version = found.digest, found.media_id, found.version
+            self.save()
+
+    def correct_name(self):
+        """A disc image can have the name of another game. What it holds counts, unless the player chose the name."""
+        real = community.game_name(self.source.title_id, self.source.media_id)
+        if real and self.name == self.source.name and not _words(real) & _words(self.name):
+            self.name = real
             self.save()
 
     def forget_old_build(self, clang: Path):
@@ -544,6 +553,10 @@ class Game:
         _write_if_changed(main, ingame.add_to_main(main.read_text("utf-8")))
 
 
+def _words(name: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", name.lower())) - {"the", "of", "a", "and", "iso", "xbox", "360", "disc", "disk", "game"}
+
+
 def _write_if_changed(path: Path, text: str):
     if not path.exists() or path.read_text("utf-8") != text:
         path.write_text(text, "utf-8")
@@ -564,6 +577,7 @@ class Library:
                 try:
                     game = Game.load(place)
                     game.read_digest()
+                    game.correct_name()
                     self.games.append(game)
                 except (ValueError, TypeError, KeyError, OSError):
                     continue
@@ -577,7 +591,7 @@ class Library:
         for game in self.games:
             if game.source.root == source.root and game.source.entry == source.entry:
                 return game
-        name = (name or source.name).strip() or "Xbox 360 game"
+        name = (name or community.game_name(source.title_id, source.media_id) or source.name).strip() or "Xbox 360 game"
         base = game_id = slug(name)
         while WINDOWS and len(base) > 8 and longest_path(self.root / f"{base}_2" / "project", f"{base}_2") >= PATH_LIMIT:
             base = game_id = base[:-1].rstrip("_")

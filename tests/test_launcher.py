@@ -123,6 +123,18 @@ class KnownGames(Base):
         s.set("memory", 480)
         self.assertEqual(game.settings.get("memory"), 480)      # the player's own choice wins
 
+    def test_the_disc_decides_the_name(self):
+        (self.dir / "Gears of War Judgement.iso").write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410923, media=0x66BB25D9))]))
+        library = Library(self.dir / "home")
+        game = library.add(self.dir / "Gears of War Judgement.iso")
+        self.assertEqual((game.name, game.settings.get("memory")), ("Syndicate", 0))
+        game.name = game.source.name                               # as an older launcher named it
+        game.save()
+        self.assertEqual(Library(self.dir / "home").games[0].name, "Syndicate")
+        game.name = "My favorite"                                  # the player's own name stays
+        game.save()
+        self.assertEqual(Library(self.dir / "home").games[0].name, "My favorite")
+
     def test_gears3_is_recognized_only_as_that_disc(self):
         for version, known in ((11, True), (12, False)):
             place = self.dir / str(version)
@@ -179,9 +191,10 @@ class KnownGames(Base):
         game = Library(self.dir / "home").add(self.dir)
         (game.folder / "logs").mkdir()
         (game.folder / "logs" / "a.log").write_text("W system BaseHeap::AllocFixed over the title memory budget\n")
+        self.assertEqual(game.crash_reason(), "")               # there is no limit unless the player wants one
+        game.settings.set("memory", 480)
         self.assertIn("removed the limit", game.crash_reason())
         self.assertEqual(game.settings.get("memory"), 0)
-        self.assertEqual(game.crash_reason(), "")               # already removed, so something else is wrong
 
 
 class Content(Base):

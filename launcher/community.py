@@ -63,6 +63,13 @@ def _index() -> dict:
     return json.loads(INDEX.read_text("utf-8"))
 
 
+def game_name(title_id: str, media_id: str = "") -> str:
+    """What a game is called, going by the IDs in its program. An empty string when the list does not have it."""
+    files = _index()
+    file = files.get(f"{title_id}/{media_id}") or next((f for key, f in files.items() if title_id and key.startswith(f"{title_id}/")), "")
+    return re.sub(r"\s*\([^)]*\)", "", file.partition(" - ")[2].removesuffix(".patch.toml")).strip()
+
+
 def update_number(name: str) -> int:
     """The title update a file was made for. 0 is the game as it is on the disc."""
     found = UPDATE.search(name)
