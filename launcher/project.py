@@ -269,6 +269,24 @@ class Game:
         self.source = found
         self.save()
 
+    def find_files(self) -> bool:
+        """True when the game's files are there. A renamed or moved disc image is looked for near its old place."""
+        old = self.source.root
+        if old.exists():
+            return True
+        if self.source.kind == "folder":
+            return False
+        near = [place for place in (old.parent, old.parent.parent) if place.is_dir() and place != place.parent]
+        for place in near:
+            for path in sorted([*place.glob("*"), *place.glob("*/*")]):
+                if path.is_file() and path.suffix.lower() == old.suffix.lower() and "Xeno360 Data" not in path.parts:
+                    try:
+                        self.relocate(path)
+                        return True
+                    except (GameFileError, OSError):
+                        continue
+        return False
+
     # -- cheats and patches --------------------------------------------------
     @property
     def exact(self) -> bool:
@@ -712,7 +730,7 @@ class Builder:
         game = self.game
         started = time.time()
         game.project.mkdir(parents=True, exist_ok=True)
-        if not game.source.root.exists():
+        if not game.find_files():
             raise BuildError(f"The game files are no longer at {game.source.root}. Use More > Game files have moved.")
         if game.update and not (game.patched / (game.source.entry + "p")).exists():
             raise BuildError("The files of the title update are gone. Remove the update on the Updates and DLC tab, or add it again.")

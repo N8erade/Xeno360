@@ -1435,7 +1435,7 @@ class Window(QMainWindow):
     # -- playing ----------------------------------------------------------------------
     def play(self):
         game = self.game
-        if not game.source.root.exists():
+        if not game.find_files():
             self.say(game.id, f"The game files are no longer at {game.source.root}. Reconnect the drive, or use More > Game files have moved.", True)
             return
         if not self.free_program(game):

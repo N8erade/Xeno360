@@ -123,6 +123,21 @@ class KnownGames(Base):
         s.set("memory", 480)
         self.assertEqual(game.settings.get("memory"), 480)      # the player's own choice wins
 
+    def test_renamed_disc_image_is_found(self):
+        games = self.dir / "Games"
+        (games / "Old").mkdir(parents=True)
+        (games / "Other").mkdir()
+        (games / "Other" / "a.iso").write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410924))]))
+        (games / "Old" / "wrong.iso").write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410923))]))
+        game = Library(self.dir / "Data").add(games / "Old" / "wrong.iso")
+        (games / "Old").rename(games / "Syndicate")
+        self.assertFalse(game.source.root.exists())
+        (games / "Syndicate" / "wrong.iso").rename(games / "Syndicate" / "Syndicate.iso")
+        self.assertTrue(game.find_files())
+        self.assertEqual(Library(self.dir / "Data").games[0].source.root, games / "Syndicate" / "Syndicate.iso")
+        (games / "Syndicate" / "Syndicate.iso").unlink()
+        self.assertFalse(game.find_files())
+
     def test_the_disc_decides_the_name(self):
         (self.dir / "Gears of War Judgement.iso").write_bytes(maker.gdfx([("default.xex", maker.xex(0x45410923, media=0x66BB25D9))]))
         library = Library(self.dir / "home")
